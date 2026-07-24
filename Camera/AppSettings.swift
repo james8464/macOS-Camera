@@ -348,7 +348,9 @@ struct AppSettings {
                 try setSaveDirectoryURL(url)
             }
 
-            _ = url.startAccessingSecurityScopedResource()
+            guard url.startAccessingSecurityScopedResource() else {
+                return defaultPicturesDirectory()
+            }
             return url
         } catch {
             return defaultPicturesDirectory()

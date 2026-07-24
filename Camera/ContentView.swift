@@ -92,7 +92,7 @@ struct ContentView: View {
             saveDirectoryPath = AppSettings.displayPath()
         }
         .onChange(of: camera.errorMessage) { _, error in
-            if let error, !error.isEmpty, !showError {
+            if let error, !error.isEmpty {
                 errorMessage = error
                 showError = true
                 DispatchQueue.main.asyncAfter(deadline: .now() + 5) {

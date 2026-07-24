@@ -1,6 +1,6 @@
 import SwiftUI
 import Combine
-import AVFoundation
+@preconcurrency import AVFoundation
 import AppKit
 
 enum CameraMode: String, CaseIterable, Identifiable {
@@ -58,6 +58,7 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     deinit {
+        recordingTimer?.invalidate()
         removeObserversSync()
     }
 
@@ -109,21 +110,23 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
-    func stop() {
-        sessionQueue.async {
-            if self.session.isRunning {
-                self.session.stopRunning()
+    func stop() async {
+        await withCheckedContinuation { continuation in
+            sessionQueue.async {
+                if self.session.isRunning {
+                    self.session.stopRunning()
+                }
                 DispatchQueue.main.async {
                     self.isSessionRunning = self.session.isRunning
                     self.isCameraUnavailable = true
+                    continuation.resume()
                 }
             }
         }
     }
 
     func restart() async {
-        stop()
-        try? await Task.sleep(nanoseconds: 500_000_000)
+        await stop()
         await start()
     }
 
@@ -172,17 +175,31 @@ final class CameraManager: NSObject, ObservableObject {
                         self.session.removeInput(currentInput)
                     }
 
+                    var switched = false
                     if self.session.canAddInput(newInput) {
                         self.session.addInput(newInput)
                         self.videoDeviceInput = newInput
+                        switched = true
                     } else if let currentInput = self.videoDeviceInput, self.session.canAddInput(currentInput) {
                         self.session.addInput(currentInput)
+                        switched = true
+                    }
+
+                    guard switched else {
+                        self.session.commitConfiguration()
+                        DispatchQueue.main.async {
+                            self.errorMessage = "Could not connect to the selected camera."
+                            self.isCameraUnavailable = true
+                            continuation.resume()
+                        }
+                        return
                     }
 
                     self.session.commitConfiguration()
 
+                    let deviceID = device.uniqueID
                     DispatchQueue.main.async {
-                        self.selectedDeviceUniqueID = device.uniqueID
+                        self.selectedDeviceUniqueID = deviceID
                         continuation.resume()
                     }
                 } catch {
@@ -211,7 +228,7 @@ final class CameraManager: NSObject, ObservableObject {
         isTimerCountingDown = true
 
         for count in (1...duration).reversed() {
-            if timerCancelled { break }
+            if timerCancelled || Task.isCancelled { break }
             timerCount = count
             try? await Task.sleep(nanoseconds: 1_000_000_000)
         }
@@ -267,7 +284,14 @@ final class CameraManager: NSObject, ObservableObject {
                     }
                 }
 
-                let delegate = InMemoryPhotoCaptureDelegate { result in
+                self.photoCaptureDelegateSequenceID += 1
+                let sequenceID = self.photoCaptureDelegateSequenceID
+
+                let delegate = InMemoryPhotoCaptureDelegate { [weak self] result in
+                    guard let self else { return }
+                    Task { @MainActor in
+                        self.photoCaptureDelegates.removeValue(forKey: sequenceID)
+                    }
                     switch result {
                     case .success(let data):
                         continuation.resume(returning: data)
@@ -279,10 +303,7 @@ final class CameraManager: NSObject, ObservableObject {
                     }
                 }
 
-                self.photoCaptureDelegateSequenceID += 1
-                let sequenceID = self.photoCaptureDelegateSequenceID
                 self.photoCaptureDelegates[sequenceID] = delegate
-
                 self.photoOutput.capturePhoto(with: settings, delegate: delegate)
             }
         }
@@ -409,32 +430,8 @@ final class CameraManager: NSObject, ObservableObject {
     func configureVideoFormat(_ format: VideoFormat) {
         sessionQueue.async {
             guard self.movieOutput.connection(with: .video) != nil else { return }
-            // Codec type is applied when recording starts
         }
     }
-
-    func configureHDR(_ enabled: Bool) {
-        // HDR is not available on macOS - no-op
-        #if targetEnvironment(macCatalyst)
-        guard let device = videoDeviceInput?.device,
-              device.isVideoHDREnabled != enabled else { return }
-
-        do {
-            try device.lockForConfiguration()
-            device.isVideoHDREnabled = enabled
-            device.unlockForConfiguration()
-        } catch {
-            DispatchQueue.main.async {
-                self.errorMessage = "Could not configure HDR: \(error.localizedDescription)"
-            }
-        }
-        #endif
-    }
-
-    // MARK: - Lens / Subject Area
-
-    // Note: AVCaptureDeviceSubjectAreaDidChange is iOS-only
-    // On macOS, we monitor for lens obstruction via video frame analysis if needed
 
     // MARK: - Notifications
 
@@ -482,7 +479,8 @@ final class CameraManager: NSObject, ObservableObject {
 
     @objc private func deviceWasDisconnected(_ notification: Notification) {
         guard let device = notification.object as? AVCaptureDevice else { return }
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
             self.refreshAvailableDevices()
             if device.uniqueID == self.selectedDeviceUniqueID {
                 self.errorMessage = "\"\(device.localizedName)\" was disconnected."
@@ -495,7 +493,8 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     @objc private func deviceWasConnected(_ notification: Notification) {
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
             self.refreshAvailableDevices()
             if !self.isSessionRunning {
                 Task { await self.restart() }
@@ -506,21 +505,17 @@ final class CameraManager: NSObject, ObservableObject {
     @objc private func sessionRuntimeError(_ notification: Notification) {
         guard let error = notification.userInfo?[AVCaptureSessionErrorKey] as? AVError else { return }
 
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
             self.isCameraUnavailable = true
-            let nsError = error as NSError
-            // On macOS, mediaServicesWereReset is not a standard error code
-            // Check for relevant macOS error codes
-            switch nsError.code {
-            default:
-                self.errorMessage = "Camera error: \(error.localizedDescription)"
-            }
+            self.errorMessage = "Camera error: \(error.localizedDescription)"
 
             guard !self.isAttemptingRecovery else { return }
             self.isAttemptingRecovery = true
 
-            Task {
+            Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard let self else { return }
                 await self.restart()
                 self.isAttemptingRecovery = false
             }
@@ -528,16 +523,16 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     @objc private func sessionWasInterrupted(_ notification: Notification) {
-        DispatchQueue.main.async {
-            self.isSessionInterrupted = true
-            self.errorMessage = "Camera session interrupted"
+        DispatchQueue.main.async { [weak self] in
+            self?.isSessionInterrupted = true
+            self?.errorMessage = "Camera session interrupted"
         }
     }
 
     @objc private func sessionInterruptionEnded(_ notification: Notification) {
-        DispatchQueue.main.async {
-            self.isSessionInterrupted = false
-            self.errorMessage = nil
+        DispatchQueue.main.async { [weak self] in
+            self?.isSessionInterrupted = false
+            self?.errorMessage = nil
         }
     }
 
@@ -591,7 +586,10 @@ final class CameraManager: NSObject, ObservableObject {
             }
             session.addInput(videoInput)
             videoDeviceInput = videoInput
-            selectedDeviceUniqueID = videoDevice.uniqueID
+            let deviceID = videoDevice.uniqueID
+            DispatchQueue.main.async {
+                self.selectedDeviceUniqueID = deviceID
+            }
         } catch {
             DispatchQueue.main.async {
                 self.errorMessage = "Could not open the camera: \(error.localizedDescription)"
@@ -639,14 +637,14 @@ final class CameraManager: NSObject, ObservableObject {
                     self.session.beginConfiguration()
                     if self.session.canAddInput(audioInput) {
                         self.session.addInput(audioInput)
-                        Task { @MainActor in
+                        DispatchQueue.main.async {
                             self.audioDeviceInput = audioInput
                         }
                     }
                     self.session.commitConfiguration()
                     continuation.resume()
                 } catch {
-                    Task { @MainActor in
+                    DispatchQueue.main.async {
                         self.errorMessage = "Could not enable microphone: \(error.localizedDescription)"
                     }
                     continuation.resume()
@@ -668,10 +666,8 @@ final class CameraManager: NSObject, ObservableObject {
     private func stopRecordingTimer() {
         recordingTimer?.invalidate()
         recordingTimer = nil
-        Task { @MainActor in
-            recordingStartedAt = nil
-            recordingDuration = 0
-        }
+        recordingStartedAt = nil
+        recordingDuration = 0
     }
 
     private func thumbnail(from image: NSImage, maxSize: CGFloat) -> NSImage {
@@ -704,6 +700,7 @@ extension CameraManager: AVCaptureFileOutputRecordingDelegate {
     ) {
         Task { @MainActor in
             isRecording = true
+            recordingStartedAt = Date()
             startRecordingTimer()
         }
     }
@@ -735,11 +732,21 @@ extension CameraManager: AVCaptureFileOutputRecordingDelegate {
 
 // MARK: - Photo Delegate
 
-private final class InMemoryPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
-    private let completion: (Result<Data, Error>) -> Void
+private final class InMemoryPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate, @unchecked Sendable {
+    private let completion: @Sendable (Result<Data, Error>) -> Void
 
-    init(completion: @escaping (Result<Data, Error>) -> Void) {
+    init(completion: @escaping @Sendable (Result<Data, Error>) -> Void) {
         self.completion = completion
+    }
+
+    func photoOutput(
+        _ output: AVCapturePhotoOutput,
+        didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings,
+        error: Error?
+    ) {
+        if let error {
+            completion(.failure(error))
+        }
     }
 
     func photoOutput(

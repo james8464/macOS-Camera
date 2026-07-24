@@ -314,9 +314,17 @@ final class CameraManager: NSObject, ObservableObject {
 
         guard let data else { return nil }
 
-        guard let directory = MediaSaveLocation.currentDirectoryURL() else {
-            errorMessage = "No save location set. Open Settings and choose a folder to save photos and videos."
+        let accessStatus = MediaSaveLocation.checkAccess()
+        guard accessStatus.hasPermission else {
+            errorMessage = accessStatus.errorMessage
             return nil
+        }
+
+        let directory: URL
+        switch accessStatus {
+        case .granted(let url): directory = url
+        case .usingDefault: directory = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first!
+        case .accessDenied, .bookmarkInvalid: return nil
         }
 
         let fileExtension = data.starts(with: [0xFF, 0xD8]) ? "jpg" : "heic"
@@ -342,6 +350,19 @@ final class CameraManager: NSObject, ObservableObject {
         guard !isCameraUnavailable else {
             errorMessage = "No camera is available. Connect a camera and try again."
             return false
+        }
+
+        let accessStatus = MediaSaveLocation.checkAccess()
+        guard accessStatus.hasPermission else {
+            errorMessage = accessStatus.errorMessage
+            return false
+        }
+
+        let targetDirectory: URL
+        switch accessStatus {
+        case .granted(let url): targetDirectory = url
+        case .usingDefault: targetDirectory = directoryURL
+        case .accessDenied, .bookmarkInvalid: return false
         }
 
         guard hasAudioAccess else {
@@ -376,7 +397,7 @@ final class CameraManager: NSObject, ObservableObject {
                 let formatter = DateFormatter()
                 formatter.dateFormat = "yyyyMMdd_HHmmss"
                 let filename = "VID_\(formatter.string(from: Date())).mov"
-                let fileURL = directoryURL.appendingPathComponent(filename)
+                let fileURL = targetDirectory.appendingPathComponent(filename)
 
                 self.movieOutput.startRecording(to: fileURL, recordingDelegate: self)
                 continuation.resume(returning: true)
@@ -793,5 +814,58 @@ enum MediaSaveLocation {
             return bookmarked
         }
         return FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
+    }
+
+    static func checkAccess() -> FileAccessStatus {
+        guard let bookmarkData = UserDefaults.standard.data(forKey: "saveDirectoryBookmark") else {
+            return .usingDefault
+        }
+
+        var isStale = false
+        do {
+            let url = try URL(
+                resolvingBookmarkData: bookmarkData,
+                options: [.withSecurityScope],
+                relativeTo: nil,
+                bookmarkDataIsStale: &isStale
+            )
+
+            if isStale {
+                try AppSettings.setSaveDirectoryURL(url)
+            }
+
+            if url.startAccessingSecurityScopedResource() {
+                return .granted(url)
+            } else {
+                return .accessDenied(url)
+            }
+        } catch {
+            return .bookmarkInvalid
+        }
+    }
+}
+
+enum FileAccessStatus {
+    case granted(URL)
+    case usingDefault
+    case accessDenied(URL)
+    case bookmarkInvalid
+
+    var hasPermission: Bool {
+        switch self {
+        case .granted, .usingDefault: return true
+        case .accessDenied, .bookmarkInvalid: return false
+        }
+    }
+
+    var errorMessage: String? {
+        switch self {
+        case .accessDenied(let url):
+            return "Camera no longer has permission to access \"\(url.lastPathComponent)\". Open Settings and re-select the folder to restore access."
+        case .bookmarkInvalid:
+            return "The saved folder location is no longer valid. Open Settings and choose a new save location."
+        case .granted, .usingDefault:
+            return nil
+        }
     }
 }

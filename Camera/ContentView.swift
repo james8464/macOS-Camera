@@ -156,8 +156,8 @@ struct ContentView: View {
                     ControlButton(systemName: isTorchOn ? "bolt.fill" : "bolt.slash.fill", action: {
                         toggleTorch()
                     }, isActive: isTorchOn)
-                    .accessibilityLabel(isTorchOn ? "Flash on" : "Flash off")
-                    .accessibilityHint("Double tap to toggle flash")
+                    .accessibilityLabel(isTorchOn ? "Edge Light on" : "Edge Light off")
+                    .accessibilityHint("Double tap to toggle edge light")
 
                     ControlButton(systemName: "timer", action: {
                         cycleTimerDuration()
@@ -413,10 +413,18 @@ struct ContentView: View {
         case .video:
             if camera.isRecording {
                 await camera.stopRecording()
-            } else if let directory = MediaSaveLocation.currentDirectoryURL() {
-                _ = await camera.startRecording(to: directory)
             } else {
-                camera.errorMessage = "No save location set. Open Settings and choose a folder to save photos and videos."
+                let accessStatus = MediaSaveLocation.checkAccess()
+                if accessStatus.hasPermission {
+                    let directory = MediaSaveLocation.currentDirectoryURL()
+                    if let directory {
+                        _ = await camera.startRecording(to: directory)
+                    } else {
+                        camera.errorMessage = "No save location set. Open Settings and choose a folder to save photos and videos."
+                    }
+                } else {
+                    camera.errorMessage = accessStatus.errorMessage
+                }
             }
         }
     }

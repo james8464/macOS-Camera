@@ -3,6 +3,7 @@ import SwiftUI
 struct ModePickerView: View {
     @Binding var selectedMode: CameraMode
     let availableModes: [CameraMode]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geometry in
@@ -11,7 +12,7 @@ struct ModePickerView: View {
                     HStack(spacing: 0) {
                         ForEach(availableModes) { mode in
                             Button {
-                                withAnimation(.easeInOut(duration: 0.25)) {
+                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
                                     selectedMode = mode
                                 }
                             } label: {
@@ -27,12 +28,14 @@ struct ModePickerView: View {
                             }
                             .buttonStyle(.plain)
                             .id(mode)
+                            .accessibilityLabel("\(mode.title) mode")
+                            .accessibilityAddTraits(selectedMode == mode ? .isSelected : [])
                         }
                     }
                     .frame(height: 44)
                 }
                 .onChange(of: selectedMode) { _, mode in
-                    withAnimation(.easeInOut(duration: 0.25)) {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
                         proxy.scrollTo(mode, anchor: .center)
                     }
                 }

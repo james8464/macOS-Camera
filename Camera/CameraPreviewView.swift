@@ -6,8 +6,6 @@ struct CameraPreviewView: NSViewRepresentable {
     var session: AVCaptureSession?
     var showGrid: Bool = false
     var gridType: GridType = .threeByThree
-    var showLevel: Bool = false
-    var levelValue: Double = 0.0
 
     func makeNSView(context: Context) -> PreviewContainerView {
         let view = PreviewContainerView()
@@ -15,32 +13,25 @@ struct CameraPreviewView: NSViewRepresentable {
         view.previewLayer.videoGravity = .resizeAspectFill
         view.showGrid = showGrid
         view.gridType = gridType
-        view.showLevel = showLevel
-        view.levelValue = levelValue
         return view
     }
 
     func updateNSView(_ nsView: PreviewContainerView, context: Context) {
-        nsView.previewLayer.session = session
+        if nsView.previewLayer.session !== session {
+            nsView.previewLayer.session = session
+        }
         nsView.showGrid = showGrid
         nsView.gridType = gridType
-        nsView.showLevel = showLevel
-        nsView.levelValue = levelValue
         nsView.updatePreviewFrame()
         nsView.updateGridLayer()
-        nsView.updateLevelLayer()
     }
 
     final class PreviewContainerView: NSView {
         let previewLayer = AVCaptureVideoPreviewLayer()
         var showGrid = false
         var gridType: GridType = .threeByThree
-        var showLevel = false
-        var levelValue: Double = 0.0
 
         private let gridLayer = CAShapeLayer()
-        private let levelLayer = CAShapeLayer()
-        private let levelBackgroundLayer = CAShapeLayer()
 
         override init(frame frameRect: NSRect) {
             super.init(frame: frameRect)
@@ -56,33 +47,21 @@ struct CameraPreviewView: NSViewRepresentable {
             wantsLayer = true
             layer?.backgroundColor = NSColor.black.cgColor
             previewLayer.videoGravity = .resizeAspectFill
+            previewLayer.transform = CATransform3DMakeScale(-1, 1, 1)
             layer?.addSublayer(previewLayer)
 
-            gridLayer.strokeColor = NSColor.white.withAlphaComponent(0.3).cgColor
-            gridLayer.lineWidth = 0.5
+            gridLayer.strokeColor = NSColor(CameraTheme.gridLine).cgColor
+            gridLayer.lineWidth = 1.0
             gridLayer.fillColor = nil
             gridLayer.frame = bounds
+            gridLayer.zPosition = 10
             layer?.addSublayer(gridLayer)
-
-            levelBackgroundLayer.strokeColor = NSColor.white.withAlphaComponent(0.15).cgColor
-            levelBackgroundLayer.lineWidth = 2
-            levelBackgroundLayer.fillColor = nil
-            levelBackgroundLayer.lineDashPattern = [4, 4]
-            levelBackgroundLayer.frame = bounds
-            layer?.addSublayer(levelBackgroundLayer)
-
-            levelLayer.strokeColor = NSColor.systemYellow.cgColor
-            levelLayer.lineWidth = 2
-            levelLayer.fillColor = nil
-            levelLayer.frame = bounds
-            layer?.addSublayer(levelLayer)
         }
 
         override func layout() {
             super.layout()
             updatePreviewFrame()
             updateGridLayer()
-            updateLevelLayer()
         }
 
         func updatePreviewFrame() {
@@ -149,50 +128,10 @@ struct CameraPreviewView: NSViewRepresentable {
 
             gridLayer.path = path
         }
-
-        func updateLevelLayer() {
-            levelBackgroundLayer.frame = bounds
-            levelLayer.frame = bounds
-
-            guard showLevel, bounds.width > 0, bounds.height > 0 else {
-                levelLayer.isHidden = true
-                levelBackgroundLayer.isHidden = true
-                return
-            }
-
-            levelLayer.isHidden = false
-            levelBackgroundLayer.isHidden = false
-
-            let w = bounds.width
-            let h = bounds.height
-            let centerY = h / 2
-            let halfWidth: CGFloat = 120
-            let centerX = w / 2
-
-            let backgroundPath = CGMutablePath()
-            backgroundPath.move(to: CGPoint(x: centerX - halfWidth, y: centerY))
-            backgroundPath.addLine(to: CGPoint(x: centerX + halfWidth, y: centerY))
-            levelBackgroundLayer.path = backgroundPath
-
-            let levelPath = CGMutablePath()
-            let maxOffset: CGFloat = halfWidth * 0.8
-            let offset = CGFloat(levelValue) * maxOffset
-            let lineY = centerY + offset
-
-            levelPath.move(to: CGPoint(x: centerX - halfWidth, y: lineY))
-            levelPath.addLine(to: CGPoint(x: centerX + halfWidth, y: lineY))
-            levelLayer.path = levelPath
-
-            if abs(levelValue) < 0.02 {
-                levelLayer.strokeColor = NSColor.systemGreen.cgColor
-            } else {
-                levelLayer.strokeColor = NSColor.systemYellow.cgColor
-            }
-        }
     }
 }
 
 #Preview {
-    CameraPreviewView(session: AVCaptureSession(), showGrid: true, gridType: .threeByThree, showLevel: true, levelValue: 0.1)
+    CameraPreviewView(session: AVCaptureSession(), showGrid: true, gridType: .threeByThree)
         .frame(width: 640, height: 480)
 }

@@ -10,23 +10,21 @@ struct ContentView: View {
     @State private var saveDirectoryPath = AppSettings.displayPath()
     @State private var showGrid = AppSettings.showGrid
     @State private var gridType = AppSettings.gridType
-    @State private var showLevel = AppSettings.showLevel
-    @State private var levelValue: Double = 0.0
     @State private var showError = false
     @State private var errorMessage = ""
     @State private var showTimerCountdown = false
     @State private var timerCount = 0
     @State private var isSessionReady = false
     @State private var isTorchOn = false
+    @State private var timerDuration = AppSettings.timerDuration
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
             CameraPreviewView(
                 session: camera.session,
                 showGrid: showGrid,
-                gridType: gridType,
-                showLevel: showLevel,
-                levelValue: levelValue
+                gridType: gridType
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea()
@@ -68,8 +66,23 @@ struct ContentView: View {
         .task {
             await camera.start()
             syncSelectedDevice()
-            updateSettingsFromAppSettings()
-            applySettingsToSession()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            let newGrid = AppSettings.showGrid
+            let newGridType = AppSettings.gridType
+            let newTimerDuration = AppSettings.timerDuration
+            let newPath = AppSettings.displayPath()
+
+            let gridChanged = newGrid != showGrid || newGridType != gridType
+            showGrid = newGrid
+            gridType = newGridType
+            timerDuration = newTimerDuration
+            saveDirectoryPath = newPath
+
+            if gridChanged {
+                camera.errorMessage = nil
+                showError = false
+            }
         }
         .onChange(of: selectedDeviceID) { _, deviceID in
             guard let deviceID,
@@ -91,11 +104,6 @@ struct ContentView: View {
                 timerCount = count
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
-            updateSettingsFromAppSettings()
-            applySettingsToSession()
-            saveDirectoryPath = AppSettings.displayPath()
-        }
         .onChange(of: camera.errorMessage) { _, error in
             if let error, !error.isEmpty {
                 errorMessage = error
@@ -108,18 +116,6 @@ struct ContentView: View {
                 }
             }
         }
-    }
-
-    private func updateSettingsFromAppSettings() {
-        showGrid = AppSettings.showGrid
-        gridType = AppSettings.gridType
-        showLevel = AppSettings.showLevel
-    }
-
-    private func applySettingsToSession() {
-        camera.configureVideoResolution(AppSettings.videoResolution)
-        camera.configureVideoFrameRate(AppSettings.videoFrameRate)
-        camera.configureVideoFormat(AppSettings.videoFormat)
     }
 
     // MARK: - Top Bar
@@ -145,10 +141,12 @@ struct ContentView: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
+                .accessibilityLabel("Select camera: \(currentDeviceName)")
             } else {
                 Text(currentDeviceName)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(CameraTheme.controlForeground.opacity(0.8))
+                    .accessibilityLabel("Active camera: \(currentDeviceName)")
             }
 
             Spacer()
@@ -158,12 +156,14 @@ struct ContentView: View {
                     ControlButton(systemName: isTorchOn ? "bolt.fill" : "bolt.slash.fill", action: {
                         toggleTorch()
                     }, isActive: isTorchOn)
-                    .help(isTorchOn ? "Turn flash off" : "Turn flash on")
+                    .accessibilityLabel(isTorchOn ? "Flash on" : "Flash off")
+                    .accessibilityHint("Double tap to toggle flash")
 
                     ControlButton(systemName: "timer", action: {
                         cycleTimerDuration()
-                    }, isActive: AppSettings.timerDuration != .off)
-                    .help("Timer: \(AppSettings.timerDuration.title)")
+                    }, isActive: timerDuration != .off)
+                    .accessibilityLabel("Timer: \(timerDuration.title)")
+                    .accessibilityHint("Double tap to cycle timer duration")
                 }
             } else if !camera.isRecording {
                 Text(AppSettings.videoResolution.title)
@@ -172,6 +172,7 @@ struct ContentView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(CameraTheme.controlBackground, in: Capsule())
+                    .accessibilityLabel("Video resolution: \(AppSettings.videoResolution.title)")
             }
 
             SettingsLink {
@@ -183,7 +184,7 @@ struct ContentView: View {
                     .overlay(Circle().stroke(CameraTheme.controlStroke, lineWidth: 0.5))
             }
             .buttonStyle(.plain)
-            .help("Settings")
+            .accessibilityLabel("Settings")
         }
     }
 
@@ -195,7 +196,10 @@ struct ContentView: View {
                 .fill(CameraTheme.recordFill)
                 .frame(width: 10, height: 10)
                 .opacity(camera.isRecording ? 1 : 0.5)
-                .animation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true), value: camera.isRecording)
+                .animation(
+                    reduceMotion ? nil : .easeInOut(duration: 0.8).repeatForever(autoreverses: true),
+                    value: camera.isRecording
+                )
 
             Text(formattedRecordingDuration)
                 .font(.system(size: 15, weight: .semibold, design: .monospaced))
@@ -204,6 +208,8 @@ struct ContentView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(Color.black.opacity(0.5), in: Capsule())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Recording: \(formattedRecordingDuration)")
     }
 
     private var bottomControls: some View {
@@ -244,7 +250,8 @@ struct ContentView: View {
         }
         .buttonStyle(.plain)
         .disabled(camera.availableVideoDevices.count <= 1)
-        .help("Switch camera")
+        .accessibilityLabel("Switch camera")
+        .accessibilityHint("Double tap to cycle between available cameras")
     }
 
     private var galleryButton: some View {
@@ -261,7 +268,8 @@ struct ContentView: View {
         .buttonStyle(.plain)
         .disabled(camera.lastCaptureURL == nil)
         .opacity(camera.lastCaptureURL == nil ? 0.4 : 1.0)
-        .help("Open last capture in Finder")
+        .accessibilityLabel("Open last capture in Finder")
+        .accessibilityHint("Double tap to reveal the most recent photo or video")
     }
 
     private var shutterButton: some View {
@@ -299,6 +307,7 @@ struct ContentView: View {
             Image(systemName: camera.isPermissionDenied ? "lock.shield.fill" : "camera.fill")
                 .font(.system(size: 48))
                 .foregroundStyle(.white.opacity(0.8))
+                .accessibilityHidden(true)
 
             if camera.isPermissionDenied {
                 Text("Camera Access Required")
@@ -318,6 +327,7 @@ struct ContentView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
+                .accessibilityLabel("Open System Settings to grant camera access")
             } else {
                 Text("No Camera Available")
                     .font(.system(size: 20, weight: .semibold))
@@ -342,11 +352,13 @@ struct ContentView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
+                .accessibilityLabel("Retry connecting to camera")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.black.opacity(0.85))
         .transition(.opacity)
+        .accessibilityElement(children: .contain)
     }
 
     private func errorBanner(_ message: String) -> some View {
@@ -354,6 +366,7 @@ struct ContentView: View {
             HStack(spacing: 10) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.yellow)
+                    .accessibilityHidden(true)
                 Text(message)
                     .font(.system(size: 13, weight: .medium))
                     .multilineTextAlignment(.leading)
@@ -364,16 +377,21 @@ struct ContentView: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(CameraTheme.selectedMode)
+                .accessibilityLabel("Dismiss error")
             }
             .padding(14)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .padding(.horizontal, 20)
             .padding(.top, 80)
+            .accessibilityElement(children: .combine)
 
             Spacer()
         }
         .transition(.move(edge: .top).combined(with: .opacity))
-        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: showError)
+        .animation(
+            reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8),
+            value: showError
+        )
     }
 
     // MARK: - Actions
@@ -417,12 +435,13 @@ struct ContentView: View {
 
     private func cycleTimerDuration() {
         let durations: [TimerDuration] = [.off, .sec3, .sec5, .sec10]
-        let current = AppSettings.timerDuration
-        if let index = durations.firstIndex(of: current) {
+        if let index = durations.firstIndex(of: timerDuration) {
             let nextIndex = (index + 1) % durations.count
             AppSettings.timerDuration = durations[nextIndex]
+            timerDuration = durations[nextIndex]
         } else {
             AppSettings.timerDuration = .off
+            timerDuration = .off
         }
     }
 
@@ -463,6 +482,8 @@ struct ControlButton: View {
     let systemName: String
     let action: () -> Void
     let isActive: Bool
+    var accessibilityLabel: String?
+    var accessibilityHint: String?
 
     var body: some View {
         Button(action: action) {
@@ -474,6 +495,8 @@ struct ControlButton: View {
                 .overlay(Circle().stroke(CameraTheme.controlStroke, lineWidth: 0.5))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel ?? systemName)
+        .accessibilityHint(accessibilityHint ?? "")
     }
 }
 

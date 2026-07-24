@@ -259,8 +259,12 @@ final class CameraManager: NSObject, ObservableObject {
                     settings = AVCapturePhotoSettings()
                 }
 
-                if self.photoOutput.isHighResolutionCaptureEnabled {
-                    settings.isHighResolutionPhotoEnabled = true
+                if #available(macOS 13.0, *) {
+                    // maxPhotoDimensions is already configured on the output
+                } else {
+                    if self.photoOutput.isHighResolutionCaptureEnabled {
+                        settings.isHighResolutionPhotoEnabled = true
+                    }
                 }
 
                 let delegate = InMemoryPhotoCaptureDelegate { result in
@@ -404,9 +408,8 @@ final class CameraManager: NSObject, ObservableObject {
 
     func configureVideoFormat(_ format: VideoFormat) {
         sessionQueue.async {
-            guard let connection = self.movieOutput.connection(with: .video) else { return }
-            // Note: ProRes requires specific hardware support and external storage
-            // For now we use the codec type when starting recording
+            guard self.movieOutput.connection(with: .video) != nil else { return }
+            // Codec type is applied when recording starts
         }
     }
 
@@ -601,7 +604,10 @@ final class CameraManager: NSObject, ObservableObject {
         if session.canAddOutput(photoOutput) {
             session.addOutput(photoOutput)
             if #available(macOS 13.0, *) {
-                photoOutput.maxPhotoDimensions = CMVideoDimensions(width: 4032, height: 3024)
+                let supportedDimensions = videoDevice.activeFormat.supportedMaxPhotoDimensions
+                if let largest = supportedDimensions.max(by: { $0.width * $0.height < $1.width * $1.height }) {
+                    photoOutput.maxPhotoDimensions = largest
+                }
             } else {
                 photoOutput.isHighResolutionCaptureEnabled = true
             }

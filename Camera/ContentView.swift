@@ -17,6 +17,7 @@ struct ContentView: View {
     @State private var showTimerCountdown = false
     @State private var timerCount = 0
     @State private var isSessionReady = false
+    @State private var isTorchOn = false
 
     var body: some View {
         ZStack {
@@ -57,7 +58,9 @@ struct ContentView: View {
                     .padding(.bottom, 28)
             }
 
-            if let message = camera.errorMessage, !message.isEmpty {
+            if camera.isPermissionDenied || camera.isCameraUnavailable {
+                persistentErrorOverlay
+            } else if let message = camera.errorMessage, !message.isEmpty, showError {
                 errorBanner(message)
             }
         }
@@ -66,6 +69,7 @@ struct ContentView: View {
             await camera.start()
             syncSelectedDevice()
             updateSettingsFromAppSettings()
+            applySettingsToSession()
         }
         .onChange(of: selectedDeviceID) { _, deviceID in
             guard let deviceID,
@@ -89,6 +93,7 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             updateSettingsFromAppSettings()
+            applySettingsToSession()
             saveDirectoryPath = AppSettings.displayPath()
         }
         .onChange(of: camera.errorMessage) { _, error in
@@ -110,6 +115,14 @@ struct ContentView: View {
         gridType = AppSettings.gridType
         showLevel = AppSettings.showLevel
     }
+
+    private func applySettingsToSession() {
+        camera.configureVideoResolution(AppSettings.videoResolution)
+        camera.configureVideoFrameRate(AppSettings.videoFrameRate)
+        camera.configureVideoFormat(AppSettings.videoFormat)
+    }
+
+    // MARK: - Top Bar
 
     private var topBar: some View {
         HStack(spacing: 16) {
@@ -142,15 +155,18 @@ struct ContentView: View {
 
             if selectedMode == .photo {
                 HStack(spacing: 8) {
-                    ControlButton(systemName: "bolt.fill", action: { /* Flash */ }, isActive: false)
-                        .help("Flash")
-                    ControlButton(systemName: "timer", action: { /* Timer */ }, isActive: AppSettings.timerDuration != .off)
-                        .help("Timer")
-                    ControlButton(systemName: "camera.filters", action: { /* Filters */ }, isActive: false)
-                        .help("Filters")
+                    ControlButton(systemName: isTorchOn ? "bolt.fill" : "bolt.slash.fill", action: {
+                        toggleTorch()
+                    }, isActive: isTorchOn)
+                    .help(isTorchOn ? "Turn flash off" : "Turn flash on")
+
+                    ControlButton(systemName: "timer", action: {
+                        cycleTimerDuration()
+                    }, isActive: AppSettings.timerDuration != .off)
+                    .help("Timer: \(AppSettings.timerDuration.title)")
                 }
             } else if !camera.isRecording {
-                Text("HD")
+                Text(AppSettings.videoResolution.title)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(CameraTheme.controlForeground.opacity(0.9))
                     .padding(.horizontal, 8)
@@ -170,6 +186,8 @@ struct ContentView: View {
             .help("Settings")
         }
     }
+
+    // MARK: - Controls
 
     private var recordingIndicator: some View {
         HStack(spacing: 8) {
@@ -274,6 +292,63 @@ struct ContentView: View {
         .accessibilityLabel(shutterAccessibilityLabel)
     }
 
+    // MARK: - Error Handling
+
+    private var persistentErrorOverlay: some View {
+        VStack(spacing: 16) {
+            Image(systemName: camera.isPermissionDenied ? "lock.shield.fill" : "camera.fill")
+                .font(.system(size: 48))
+                .foregroundStyle(.white.opacity(0.8))
+
+            if camera.isPermissionDenied {
+                Text("Camera Access Required")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(.white)
+
+                Text("Camera needs access to your camera to take photos and videos. Please allow access in System Settings → Privacy & Security → Camera.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 360)
+
+                Button("Open System Settings") {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+            } else {
+                Text("No Camera Available")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(.white)
+
+                if let message = camera.errorMessage {
+                    Text(message)
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 360)
+                } else {
+                    Text("No camera was found on this Mac. Connect a camera and reopen the app.")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 360)
+                }
+
+                Button("Retry") {
+                    Task { await camera.restart() }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.black.opacity(0.85))
+        .transition(.opacity)
+    }
+
     private func errorBanner(_ message: String) -> some View {
         VStack {
             HStack(spacing: 10) {
@@ -301,6 +376,8 @@ struct ContentView: View {
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: showError)
     }
 
+    // MARK: - Actions
+
     private func syncSelectedDevice() {
         if let current = camera.selectedDeviceUniqueID {
             selectedDeviceID = current
@@ -313,7 +390,7 @@ struct ContentView: View {
         switch selectedMode {
         case .photo:
             if await camera.capturePhoto() == nil, camera.errorMessage == nil {
-                camera.errorMessage = "Could not save photo to \(saveDirectoryPath)."
+                camera.errorMessage = "Could not save photo to \"\(saveDirectoryPath)\". Check that the folder exists and you have write permission."
             }
         case .video:
             if camera.isRecording {
@@ -321,14 +398,42 @@ struct ContentView: View {
             } else if let directory = MediaSaveLocation.currentDirectoryURL() {
                 _ = await camera.startRecording(to: directory)
             } else {
-                camera.errorMessage = "Choose a save location in Settings before recording."
+                camera.errorMessage = "No save location set. Open Settings and choose a folder to save photos and videos."
             }
+        }
+    }
+
+    private func toggleTorch() {
+        guard let device = camera.activeVideoDevice, device.hasTorch else { return }
+        do {
+            try device.lockForConfiguration()
+            device.torchMode = isTorchOn ? .off : .on
+            device.unlockForConfiguration()
+            isTorchOn.toggle()
+        } catch {
+            camera.errorMessage = "Could not toggle flash: \(error.localizedDescription)"
+        }
+    }
+
+    private func cycleTimerDuration() {
+        let durations: [TimerDuration] = [.off, .sec3, .sec5, .sec10]
+        let current = AppSettings.timerDuration
+        if let index = durations.firstIndex(of: current) {
+            let nextIndex = (index + 1) % durations.count
+            AppSettings.timerDuration = durations[nextIndex]
+        } else {
+            AppSettings.timerDuration = .off
         }
     }
 
     private func revealLastCapture() {
         guard let url = camera.lastCaptureURL else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([url])
+        if FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            camera.errorMessage = "The last captured file could not be found. It may have been moved or deleted."
+            camera.lastCaptureURL = nil
+        }
     }
 
     private var currentDeviceName: String {

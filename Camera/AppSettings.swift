@@ -5,7 +5,6 @@ import AVFoundation
 enum PhotoFormat: String, CaseIterable, Identifiable {
     case heic
     case jpeg
-    case proraw
 
     var id: String { rawValue }
 
@@ -13,19 +12,15 @@ enum PhotoFormat: String, CaseIterable, Identifiable {
         switch self {
         case .heic: return "HEIC (High Efficiency)"
         case .jpeg: return "JPEG (Most Compatible)"
-        case .proraw: return "Apple ProRAW"
         }
     }
 
     var detail: String {
         switch self {
-        case .heic: return "Smaller file size, requires macOS High Sierra+"
-        case .jpeg: return "Larger file size, universally compatible"
-        case .proraw: return "Full sensor data for professional editing (Pro models only)"
+        case .heic: return "Smaller file size with excellent quality. Requires macOS High Sierra or later."
+        case .jpeg: return "Larger file size but works with virtually all apps and devices."
         }
     }
-
-    var isProRAW: Bool { self == .proraw }
 }
 
 enum VideoResolution: String, CaseIterable, Identifiable {
@@ -386,24 +381,12 @@ struct SettingsView: View {
     @State private var statusMessage: String?
     @AppStorage("showGrid") private var showGrid = false
     @AppStorage("gridType") private var gridType = GridType.threeByThree.rawValue
-    @AppStorage("showLevel") private var showLevel = false
     @AppStorage("photoFormat") private var photoFormat = PhotoFormat.heic.rawValue
     @AppStorage("videoResolution") private var videoResolution = VideoResolution.p1080.rawValue
     @AppStorage("videoFrameRate") private var videoFrameRate = VideoFrameRate.fps30.rawValue
     @AppStorage("videoFormat") private var videoFormat = VideoFormat.hevc.rawValue
     @AppStorage("timerDuration") private var timerDuration = TimerDuration.off.rawValue
-    @AppStorage("hdrEnabled") private var hdrEnabled = false
     @AppStorage("preserveSettings") private var preserveSettings = false
-    @AppStorage("mirrorFrontCamera") private var mirrorFrontCamera = true
-    @AppStorage("lensCorrection") private var lensCorrection = true
-    @AppStorage("macroControl") private var macroControl = false
-    @AppStorage("prioritizeFasterShooting") private var prioritizeFasterShooting = false
-    @AppStorage("sceneDetection") private var sceneDetection = true
-    @AppStorage("viewOutsideFrame") private var viewOutsideFrame = false
-    @AppStorage("photographicStyle") private var photographicStyle = "Standard"
-    @State private var preserveSettingsItems = AppSettings.preserveSettingsItems
-
-    private let photographicStyles = ["Standard", "Rich Contrast", "Vibrant", "Warm", "Cool"]
 
     var body: some View {
         Form {
@@ -450,31 +433,6 @@ struct SettingsView: View {
                         Text(duration.title).tag(String(duration.rawValue))
                     }
                 }
-
-                Toggle("HDR (High Dynamic Range)", isOn: $hdrEnabled)
-                    .help("Automatically blend multiple exposures for better highlight and shadow detail")
-
-                Toggle("Lens Correction", isOn: $lensCorrection)
-                    .help("Automatically correct lens distortion for ultra-wide and front cameras")
-
-                Toggle("Macro Control", isOn: $macroControl)
-                    .help("Show button to manually toggle macro mode when close to subject")
-
-                Toggle("Prioritize Faster Shooting", isOn: $prioritizeFasterShooting)
-                    .help("Reduce processing time for faster capture (may reduce quality)")
-
-                Toggle("Scene Detection", isOn: $sceneDetection)
-                    .help("Automatically detect scenes and optimize settings")
-
-                Toggle("View Outside Frame", isOn: $viewOutsideFrame)
-                    .help("Show what's outside the frame to help with composition")
-
-                Picker("Photographic Style", selection: $photographicStyle) {
-                    ForEach(photographicStyles, id: \.self) { style in
-                        Text(style)
-                    }
-                }
-                .help("Choose a tone and warmth style applied at capture")
             }
 
             Section("Video Capture") {
@@ -508,24 +466,6 @@ struct SettingsView: View {
                     }
                 }
                 .pickerStyle(.segmented)
-
-                Toggle("Level", isOn: $showLevel)
-                    .help("Show horizon level indicator for straight horizons")
-            }
-
-            Section("Camera") {
-                Toggle("Mirror Front Camera", isOn: $mirrorFrontCamera)
-                    .help("Flip selfie preview to match mirror view")
-
-                if preserveSettings {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Preserve Settings")
-                            .font(.headline)
-                        ForEach(PreserveSetting.allCases) { setting in
-                            Toggle(setting.title, isOn: bindingForPreserveSetting(setting))
-                        }
-                    }
-                }
             }
 
             Section("General") {
@@ -544,24 +484,6 @@ struct SettingsView: View {
         .padding(20)
         .frame(minWidth: 560, minHeight: 580)
         .onAppear(perform: refreshPath)
-        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
-            refreshPath()
-            preserveSettingsItems = AppSettings.preserveSettingsItems
-        }
-    }
-
-    private func bindingForPreserveSetting(_ setting: PreserveSetting) -> Binding<Bool> {
-        Binding(
-            get: { preserveSettingsItems.contains(setting) },
-            set: { newValue in
-                if newValue {
-                    preserveSettingsItems.append(setting)
-                } else {
-                    preserveSettingsItems.removeAll { $0 == setting }
-                }
-                AppSettings.preserveSettingsItems = preserveSettingsItems
-            }
-        )
     }
 
     private func refreshPath() {

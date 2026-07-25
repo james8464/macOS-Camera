@@ -2,7 +2,8 @@ import SwiftUI
 import AVFoundation
 import AppKit
 
-struct CameraPreviewView: NSViewRepresentable {
+struct LiveCameraPreview: NSViewRepresentable {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var session: AVCaptureSession?
     var showGrid: Bool = false
     var gridType: GridType = .threeByThree
@@ -15,7 +16,9 @@ struct CameraPreviewView: NSViewRepresentable {
         view.showGrid = showGrid
         view.gridType = gridType
         view.shouldMirror = shouldMirror
+        view.animationsEnabled = !reduceMotion
         view.updateMirror()
+        view.fadeInIfNeeded()
         return view
     }
 
@@ -25,10 +28,12 @@ struct CameraPreviewView: NSViewRepresentable {
         }
         nsView.showGrid = showGrid
         nsView.gridType = gridType
+        nsView.animationsEnabled = !reduceMotion
         if nsView.shouldMirror != shouldMirror {
             nsView.shouldMirror = shouldMirror
             nsView.updateMirror()
         }
+        nsView.fadeInIfNeeded()
         nsView.updatePreviewFrame()
         nsView.updateGridLayer()
     }
@@ -38,6 +43,7 @@ struct CameraPreviewView: NSViewRepresentable {
         var showGrid = false
         var gridType: GridType = .threeByThree
         var shouldMirror = false
+        var animationsEnabled = true
 
         private let gridLayer = CAShapeLayer()
 
@@ -56,8 +62,9 @@ struct CameraPreviewView: NSViewRepresentable {
             layer?.backgroundColor = NSColor.black.cgColor
             previewLayer.videoGravity = .resizeAspectFill
             layer?.addSublayer(previewLayer)
+            previewLayer.opacity = 0
 
-            gridLayer.strokeColor = NSColor(CameraTheme.gridLine).cgColor
+            gridLayer.strokeColor = NSColor.white.withAlphaComponent(0.35).cgColor
             gridLayer.lineWidth = 1.0
             gridLayer.fillColor = nil
             gridLayer.frame = bounds
@@ -75,6 +82,20 @@ struct CameraPreviewView: NSViewRepresentable {
             previewLayer.frame = bounds
         }
 
+        func fadeInIfNeeded() {
+            guard previewLayer.opacity < 1 else { return }
+            guard animationsEnabled else {
+                previewLayer.opacity = 1
+                return
+            }
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = previewLayer.presentation()?.opacity ?? 0
+            fade.toValue = 1
+            fade.duration = 0.25
+            previewLayer.add(fade, forKey: "previewFadeIn")
+            previewLayer.opacity = 1
+        }
+
         func updateMirror() {
             if shouldMirror {
                 previewLayer.transform = CATransform3DMakeScale(-1, 1, 1)
@@ -85,7 +106,18 @@ struct CameraPreviewView: NSViewRepresentable {
 
         func updateGridLayer() {
             gridLayer.frame = bounds
-            gridLayer.isHidden = !showGrid
+            let targetOpacity: Float = showGrid ? 1 : 0
+            if gridLayer.opacity != targetOpacity {
+                gridLayer.removeAnimation(forKey: "gridFade")
+                if animationsEnabled {
+                    let fade = CABasicAnimation(keyPath: "opacity")
+                    fade.fromValue = gridLayer.presentation()?.opacity ?? gridLayer.opacity
+                    fade.toValue = targetOpacity
+                    fade.duration = 0.2
+                    gridLayer.add(fade, forKey: "gridFade")
+                }
+                gridLayer.opacity = targetOpacity
+            }
 
             guard showGrid, bounds.width > 0, bounds.height > 0 else { return }
 
@@ -147,6 +179,6 @@ struct CameraPreviewView: NSViewRepresentable {
 }
 
 #Preview {
-    CameraPreviewView(session: AVCaptureSession(), showGrid: true, gridType: .threeByThree)
+    LiveCameraPreview(session: AVCaptureSession(), showGrid: true, gridType: GridType.threeByThree)
         .frame(width: 640, height: 480)
 }

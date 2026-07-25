@@ -1,36 +1,33 @@
 import SwiftUI
 
 enum CameraTheme {
+    // Background
     static let background = Color.black
 
-    static let selectedMode = Color(red: 1.0, green: 0.82, blue: 0.0)
-    static let unselectedMode = Color.white.opacity(0.5)
+    // Gradients
+    static var topGradient: some View {
+        LinearGradient(colors: [Color.black.opacity(0.65), Color.clear], startPoint: .top, endPoint: .bottom)
+    }
+
+    static var bottomGradient: some View {
+        LinearGradient(colors: [Color.clear, Color.black.opacity(0.85)], startPoint: .top, endPoint: .bottom)
+    }
+
+    // Controls
     static let controlForeground = Color.white
+    static let controlBackground = Color.white.opacity(0.08)
+    static let controlStroke = Color.white.opacity(0.25)
+    static let selectedMode = Color(red: 1.0, green: 0.84, blue: 0.0)
+    static let unselectedMode = Color.white.opacity(0.55)
 
-    static let shutterRing = Color.white
+    // Capture
+    static let recordFill = Color.red
+    static let shutterRing = Color.white.opacity(0.9)
     static let shutterFill = Color.white
-    static let recordFill = Color(red: 1.0, green: 0.23, blue: 0.19)
 
-    static let controlBackground = Color.black.opacity(0.4)
-    static let controlStroke = Color.white.opacity(0.15)
-
-    static let gridLine = Color.white.opacity(0.6)
-
-    static let bottomGradient = LinearGradient(
-        colors: [.clear, .black.opacity(0.15), .black.opacity(0.5), .black.opacity(0.85)],
-        startPoint: .top,
-        endPoint: .bottom
-    )
-
-    static let topGradient = LinearGradient(
-        colors: [.black.opacity(0.6), .black.opacity(0.25), .clear],
-        startPoint: .top,
-        endPoint: .bottom
-    )
-
-    static let captureButtonSize: CGFloat = 76
-    static let captureButtonInnerSize: CGFloat = 62
-    static let recordButtonInnerSize: CGFloat = 32
-
-    static let controlButtonSize: CGFloat = 44
+    // Sizes
+    static let captureButtonSize: CGFloat = 84
+    static let captureButtonInnerSize: CGFloat = 64
+    static let recordButtonInnerSize: CGFloat = 34
+    static let controlButtonSize: CGFloat = 56
 }

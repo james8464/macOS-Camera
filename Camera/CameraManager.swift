@@ -52,6 +52,8 @@ final class CameraManager: NSObject, ObservableObject {
     private var isAttemptingRecovery = false
     private var activeSecurityScopedURL: URL?
     private var shouldApplySettingsAfterCapture = false
+    private var recordingStartGeneration = 0
+    private var recordingFinishContinuations: [CheckedContinuation<Void, Never>] = []
 
     deinit {
         recordingTimer?.invalidate()
@@ -124,6 +126,8 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     func stop() async {
+        await stopRecording()
+
         await withCheckedContinuation { continuation in
             sessionQueue.async {
                 if self.session.isRunning {
@@ -177,6 +181,9 @@ final class CameraManager: NSObject, ObservableObject {
             return
         }
         guard device.uniqueID != selectedDeviceUniqueID else { return }
+        let resolution = AppSettings.videoResolution
+        let frameRate = AppSettings.videoFrameRate
+        let format = AppSettings.videoFormat
 
         await withCheckedContinuation { continuation in
             sessionQueue.async {
@@ -215,6 +222,11 @@ final class CameraManager: NSObject, ObservableObject {
                     }
 
                     self.session.commitConfiguration()
+                    self.applyCaptureSettingsOnQueue(
+                        resolution: resolution,
+                        frameRate: frameRate,
+                        format: format
+                    )
 
                     DispatchQueue.main.async {
                         self.selectedDeviceUniqueID = selectedDeviceID
@@ -406,8 +418,17 @@ final class CameraManager: NSObject, ObservableObject {
             return false
         }
 
+        recordingStartGeneration += 1
+        let startGeneration = recordingStartGeneration
+        isStartingRecording = true
+
         hasAudioAccess = await Self.requestAccess(for: .audio)
+        guard startGeneration == recordingStartGeneration else {
+            isStartingRecording = false
+            return false
+        }
         guard hasAudioAccess else {
+            isStartingRecording = false
             errorMessage = "Microphone access is required for video recording. Allow Camera to access your microphone in System Settings → Privacy & Security → Microphone."
             return false
         }
@@ -421,19 +442,36 @@ final class CameraManager: NSObject, ObservableObject {
         case .usingDefault(let url):
             targetDirectory = url
         case .accessDenied, .bookmarkInvalid, .defaultUnavailable, .defaultCreationFailed:
+            isStartingRecording = false
             errorMessage = accessStatus.errorMessage
             return false
         }
 
         guard await ensureAudioInputConfigured() else {
+            isStartingRecording = false
+            releaseActiveSecurityScope()
+            return false
+        }
+        guard startGeneration == recordingStartGeneration else {
+            isStartingRecording = false
             releaseActiveSecurityScope()
             return false
         }
 
-        isStartingRecording = true
         let format = AppSettings.videoFormat
         return await withCheckedContinuation { continuation in
             sessionQueue.async {
+                let shouldStart = DispatchQueue.main.sync {
+                    startGeneration == self.recordingStartGeneration && self.isStartingRecording
+                }
+                guard shouldStart else {
+                    DispatchQueue.main.async {
+                        self.releaseActiveSecurityScope()
+                        continuation.resume(returning: false)
+                    }
+                    return
+                }
+
                 guard !self.movieOutput.isRecording else {
                     DispatchQueue.main.async {
                         self.isStartingRecording = false
@@ -473,12 +511,22 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     func stopRecording() async {
+        recordingStartGeneration += 1
+        isStartingRecording = false
+        let shouldAwaitDelegate = isRecording
+
         await withCheckedContinuation { continuation in
+            recordingFinishContinuations.append(continuation)
             sessionQueue.async {
                 if self.movieOutput.isRecording {
                     self.movieOutput.stopRecording()
+                } else if !shouldAwaitDelegate {
+                    DispatchQueue.main.async {
+                        self.isStartingRecording = false
+                        self.releaseActiveSecurityScope()
+                        self.resumeRecordingFinishContinuations()
+                    }
                 }
-                continuation.resume()
             }
         }
     }
@@ -490,6 +538,12 @@ final class CameraManager: NSObject, ObservableObject {
     private func releaseActiveSecurityScope() {
         activeSecurityScopedURL?.stopAccessingSecurityScopedResource()
         activeSecurityScopedURL = nil
+    }
+
+    private func resumeRecordingFinishContinuations() {
+        let continuations = recordingFinishContinuations
+        recordingFinishContinuations.removeAll()
+        continuations.forEach { $0.resume() }
     }
 
     // MARK: - Configuration
@@ -859,17 +913,20 @@ extension CameraManager: AVCaptureFileOutputRecordingDelegate {
                     registerCapture(at: outputFileURL)
                     releaseActiveSecurityScope()
                     applyCaptureSettings()
+                    resumeRecordingFinishContinuations()
                     return
                 }
-                errorMessage = "Recording failed: \(error.localizedDescription). The file may be corrupted or the save location may be unavailable."
+                errorMessage = "Recording failed: \(error.localizedDescription). Check the save location and try H.264 in Settings if the selected camera cannot encode HEVC."
                 releaseActiveSecurityScope()
                 applyCaptureSettings()
+                resumeRecordingFinishContinuations()
                 return
             }
 
             registerCapture(at: outputFileURL)
             releaseActiveSecurityScope()
             applyCaptureSettings()
+            resumeRecordingFinishContinuations()
         }
     }
 }

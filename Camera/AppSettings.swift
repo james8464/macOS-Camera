@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
 import AVFoundation
+import Darwin
 
-enum PhotoFormat: String, CaseIterable, Identifiable {
+enum PhotoFormat: String, CaseIterable, Identifiable, Sendable {
     case heic
     case jpeg
 
@@ -23,7 +24,7 @@ enum PhotoFormat: String, CaseIterable, Identifiable {
     }
 }
 
-enum VideoResolution: String, CaseIterable, Identifiable {
+enum VideoResolution: String, CaseIterable, Identifiable, Sendable {
     case p720
     case p1080
     case p2160
@@ -38,18 +39,16 @@ enum VideoResolution: String, CaseIterable, Identifiable {
         }
     }
 
-    var preset: AVCaptureSession.Preset {
+    nonisolated var preset: AVCaptureSession.Preset {
         switch self {
         case .p720: return .hd1280x720
         case .p1080: return .hd1920x1080
         case .p2160: return .hd4K3840x2160
         }
     }
-
-    var is4K: Bool { self == .p2160 }
 }
 
-enum VideoFrameRate: Int, CaseIterable, Identifiable {
+enum VideoFrameRate: Int, CaseIterable, Identifiable, Sendable {
     case fps24 = 24
     case fps25 = 25
     case fps30 = 30
@@ -67,7 +66,7 @@ enum VideoFrameRate: Int, CaseIterable, Identifiable {
     }
 }
 
-enum VideoFormat: String, CaseIterable, Identifiable {
+enum VideoFormat: String, CaseIterable, Identifiable, Sendable {
     case hevc
     case h264
 
@@ -87,7 +86,7 @@ enum VideoFormat: String, CaseIterable, Identifiable {
         }
     }
 
-    var codecType: AVVideoCodecType {
+    nonisolated var codecType: AVVideoCodecType {
         switch self {
         case .hevc: return .hevc
         case .h264: return .h264
@@ -95,7 +94,7 @@ enum VideoFormat: String, CaseIterable, Identifiable {
     }
 }
 
-enum GridType: String, CaseIterable, Identifiable {
+enum GridType: String, CaseIterable, Identifiable, Sendable {
     case off
     case threeByThree
     case square
@@ -122,7 +121,7 @@ enum GridType: String, CaseIterable, Identifiable {
     }
 }
 
-enum TimerDuration: Int, CaseIterable, Identifiable {
+enum TimerDuration: Int, CaseIterable, Identifiable, Sendable {
     case off = 0
     case sec3 = 3
     case sec5 = 5
@@ -140,65 +139,29 @@ enum TimerDuration: Int, CaseIterable, Identifiable {
     }
 }
 
-enum PreserveSetting: String, CaseIterable, Identifiable, Codable {
-    case cameraMode
-    case creativeControls
-    case exposureAdjustment
-    case nightMode
-    case livePhoto
-    case macroControl
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .cameraMode: return "Camera Mode"
-        case .creativeControls: return "Creative Controls"
-        case .exposureAdjustment: return "Exposure Adjustment"
-        case .nightMode: return "Night Mode"
-        case .livePhoto: return "Live Photo"
-        case .macroControl: return "Macro Control"
-        }
-    }
-}
-
 struct AppSettings {
     private static let saveDirectoryBookmarkKey = "saveDirectoryBookmark"
-    private static let showGridKey = "showGrid"
     private static let gridTypeKey = "gridType"
-    private static let showLevelKey = "showLevel"
     private static let photoFormatKey = "photoFormat"
     private static let videoResolutionKey = "videoResolution"
     private static let videoFrameRateKey = "videoFrameRate"
     private static let videoFormatKey = "videoFormat"
     private static let timerDurationKey = "timerDuration"
-    private static let hdrEnabledKey = "hdrEnabled"
     private static let preserveSettingsKey = "preserveSettings"
-    private static let mirrorFrontCameraKey = "mirrorFrontCamera"
-    private static let lensCorrectionKey = "lensCorrection"
-    private static let macroControlKey = "macroControl"
-    private static let prioritizeFasterShootingKey = "prioritizeFasterShooting"
-    private static let sceneDetectionKey = "sceneDetection"
-    private static let viewOutsideFrameKey = "viewOutsideFrame"
-    private static let photographicStyleKey = "photographicStyle"
-    private static let preserveSettingsItemsKey = "preserveSettingsItems"
+    private static let selectedModeKey = "selectedMode"
 
     static var showGrid: Bool {
-        get { UserDefaults.standard.bool(forKey: showGridKey) }
-        set { UserDefaults.standard.set(newValue, forKey: showGridKey) }
+        gridType != .off
     }
 
     static var gridType: GridType {
         get {
-            guard let raw = UserDefaults.standard.string(forKey: gridTypeKey) else { return .threeByThree }
+            guard let raw = UserDefaults.standard.string(forKey: gridTypeKey) else {
+                return UserDefaults.standard.bool(forKey: "showGrid") ? .threeByThree : .off
+            }
             return GridType(rawValue: raw) ?? .threeByThree
         }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: gridTypeKey) }
-    }
-
-    static var showLevel: Bool {
-        get { UserDefaults.standard.bool(forKey: showLevelKey) }
-        set { UserDefaults.standard.set(newValue, forKey: showLevelKey) }
     }
 
     static var photoFormat: PhotoFormat {
@@ -241,62 +204,23 @@ struct AppSettings {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: timerDurationKey) }
     }
 
-    static var hdrEnabled: Bool {
-        get { UserDefaults.standard.bool(forKey: hdrEnabledKey) }
-        set { UserDefaults.standard.set(newValue, forKey: hdrEnabledKey) }
-    }
-
     static var preserveSettings: Bool {
         get { UserDefaults.standard.bool(forKey: preserveSettingsKey) }
         set { UserDefaults.standard.set(newValue, forKey: preserveSettingsKey) }
     }
 
-    static var mirrorFrontCamera: Bool {
-        get { UserDefaults.standard.bool(forKey: mirrorFrontCameraKey) }
-        set { UserDefaults.standard.set(newValue, forKey: mirrorFrontCameraKey) }
-    }
-
-    static var lensCorrection: Bool {
-        get { UserDefaults.standard.bool(forKey: lensCorrectionKey) }
-        set { UserDefaults.standard.set(newValue, forKey: lensCorrectionKey) }
-    }
-
-    static var macroControl: Bool {
-        get { UserDefaults.standard.bool(forKey: macroControlKey) }
-        set { UserDefaults.standard.set(newValue, forKey: macroControlKey) }
-    }
-
-    static var prioritizeFasterShooting: Bool {
-        get { UserDefaults.standard.bool(forKey: prioritizeFasterShootingKey) }
-        set { UserDefaults.standard.set(newValue, forKey: prioritizeFasterShootingKey) }
-    }
-
-    static var sceneDetection: Bool {
-        get { UserDefaults.standard.bool(forKey: sceneDetectionKey) }
-        set { UserDefaults.standard.set(newValue, forKey: sceneDetectionKey) }
-    }
-
-    static var viewOutsideFrame: Bool {
-        get { UserDefaults.standard.bool(forKey: viewOutsideFrameKey) }
-        set { UserDefaults.standard.set(newValue, forKey: viewOutsideFrameKey) }
-    }
-
-    static var photographicStyle: String {
-        get { UserDefaults.standard.string(forKey: photographicStyleKey) ?? "Standard" }
-        set { UserDefaults.standard.set(newValue, forKey: photographicStyleKey) }
-    }
-
-    static var preserveSettingsItems: [PreserveSetting] {
+    static var selectedMode: CameraMode {
         get {
-            guard let data = UserDefaults.standard.data(forKey: preserveSettingsItemsKey),
-                  let items = try? JSONDecoder().decode([PreserveSetting].self, from: data) else {
-                return [.cameraMode, .creativeControls, .exposureAdjustment]
-            }
-            return items
+            guard preserveSettings,
+                  let rawValue = UserDefaults.standard.string(forKey: selectedModeKey)
+            else { return .photo }
+            return CameraMode(rawValue: rawValue) ?? .photo
         }
         set {
-            if let data = try? JSONEncoder().encode(newValue) {
-                UserDefaults.standard.set(data, forKey: preserveSettingsItemsKey)
+            if preserveSettings {
+                UserDefaults.standard.set(newValue.rawValue, forKey: selectedModeKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: selectedModeKey)
             }
         }
     }
@@ -343,9 +267,6 @@ struct AppSettings {
                 try setSaveDirectoryURL(url)
             }
 
-            guard url.startAccessingSecurityScopedResource() else {
-                return defaultPicturesDirectory()
-            }
             return url
         } catch {
             return defaultPicturesDirectory()
@@ -353,7 +274,12 @@ struct AppSettings {
     }
 
     static func defaultPicturesDirectory() -> URL? {
-        FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
+        guard let passwordEntry = getpwuid(getuid()),
+              let homeDirectory = passwordEntry.pointee.pw_dir
+        else { return nil }
+
+        return URL(fileURLWithPath: String(cString: homeDirectory), isDirectory: true)
+            .appendingPathComponent("Pictures", isDirectory: true)
     }
 
     @MainActor
@@ -379,8 +305,7 @@ struct AppSettings {
 struct SettingsView: View {
     @State private var saveDirectoryPath = AppSettings.displayPath()
     @State private var statusMessage: String?
-    @AppStorage("showGrid") private var showGrid = false
-    @AppStorage("gridType") private var gridType = GridType.threeByThree.rawValue
+    @State private var gridType = AppSettings.gridType.rawValue
     @AppStorage("photoFormat") private var photoFormat = PhotoFormat.heic.rawValue
     @AppStorage("videoResolution") private var videoResolution = VideoResolution.p1080.rawValue
     @AppStorage("videoFrameRate") private var videoFrameRate = VideoFrameRate.fps30.rawValue
@@ -430,7 +355,7 @@ struct SettingsView: View {
 
                 Picker("Timer", selection: $timerDuration) {
                     ForEach(TimerDuration.allCases) { duration in
-                        Text(duration.title).tag(String(duration.rawValue))
+                        Text(duration.title).tag(duration.rawValue)
                     }
                 }
             }
@@ -444,7 +369,7 @@ struct SettingsView: View {
 
                 Picker("Frame Rate", selection: $videoFrameRate) {
                     ForEach(VideoFrameRate.allCases) { rate in
-                        Text(rate.title).tag(String(rate.rawValue))
+                        Text(rate.title).tag(rate.rawValue)
                     }
                 }
 
@@ -466,11 +391,14 @@ struct SettingsView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .onChange(of: gridType) { _, value in
+                    AppSettings.gridType = GridType(rawValue: value) ?? .off
+                }
             }
 
             Section("General") {
-                Toggle("Preserve Settings", isOn: $preserveSettings)
-                    .help("Remember the last used mode and settings across app launches")
+                Toggle("Preserve Camera Mode", isOn: $preserveSettings)
+                    .help("Open in the last-used Photo or Video mode")
             }
 
             if let statusMessage {
@@ -503,8 +431,19 @@ struct SettingsView: View {
     }
 
     private func revealSaveFolder() {
-        guard let url = AppSettings.saveDirectoryURL else { return }
-        NSWorkspace.shared.open(url)
+        guard let url = AppSettings.saveDirectoryURL else {
+            statusMessage = "The save folder is unavailable. Choose a new location."
+            return
+        }
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer {
+            if accessed {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+        if !NSWorkspace.shared.open(url) {
+            statusMessage = "Could not open “\(url.lastPathComponent)” in Finder."
+        }
     }
 }
 

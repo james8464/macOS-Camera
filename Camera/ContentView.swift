@@ -194,14 +194,14 @@ struct ContentView: View {
                             isEdgeLightOn.toggle()
                         }
                     }, isActive: isEdgeLightOn)
-                    .accessibilityLabel(isEdgeLightOn ? "Edge Light on" : "Edge Light off")
-                    .accessibilityHint("Double tap to toggle edge light")
+                    .accessibilityLabel(isEdgeLightOn ? "Edge Light is on" : "Edge Light is off")
+                    .accessibilityHint("Turns Edge Light on or off")
 
                     ControlButton(systemName: "timer", action: {
                         cycleTimerDuration()
                     }, isActive: timerDuration != .off)
                     .accessibilityLabel("Timer: \(timerDuration.title)")
-                    .accessibilityHint("Double tap to cycle timer duration")
+                    .accessibilityHint("Cycles through the available timer durations")
                 }
             } else if !camera.isRecording {
                 Text(AppSettings.videoResolution.title)
@@ -300,7 +300,7 @@ struct ContentView: View {
         .buttonStyle(.plain)
         .disabled(camera.availableVideoDevices.count <= 1 || isCaptureBusy)
         .accessibilityLabel("Switch camera")
-        .accessibilityHint("Double tap to cycle between available cameras")
+        .accessibilityHint("Uses the next available camera")
     }
 
     private var galleryButton: some View {
@@ -318,7 +318,7 @@ struct ContentView: View {
         .disabled(camera.lastCaptureURL == nil)
         .opacity(camera.lastCaptureURL == nil ? 0.4 : 1.0)
         .accessibilityLabel("Open last capture in Finder")
-        .accessibilityHint("Double tap to reveal the most recent photo or video")
+        .accessibilityHint("Shows the most recent photo or video in Finder")
     }
 
     private var shutterButton: some View {
@@ -369,7 +369,7 @@ struct ContentView: View {
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(.white)
 
-                Text(camera.errorMessage ?? "Camera needs access to your camera to take photos and videos. Allow access in System Settings → Privacy & Security → Camera.")
+                Text(camera.errorMessage ?? "Camera access is off. Turn it on in System Settings → Privacy & Security → Camera, then click Retry.")
                     .font(.system(size: 14))
                     .foregroundStyle(.white.opacity(0.8))
                     .multilineTextAlignment(.center)
@@ -379,7 +379,7 @@ struct ContentView: View {
                     Button("Open System Settings") {
                         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera"),
                            !NSWorkspace.shared.open(url) {
-                            camera.errorMessage = "System Settings could not be opened. Open Privacy & Security → Camera manually."
+                            camera.errorMessage = "Camera couldn't open System Settings. Open Privacy & Security → Camera directly."
                         }
                     }
                     .buttonStyle(.borderedProminent)
@@ -402,7 +402,7 @@ struct ContentView: View {
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: 360)
                 } else {
-                    Text("No camera was found on this Mac. Connect a camera and reopen the app.")
+                    Text("Camera couldn't find a camera. Connect one, then click Retry.")
                         .font(.system(size: 14))
                         .foregroundStyle(.white.opacity(0.8))
                         .multilineTextAlignment(.center)
@@ -510,7 +510,7 @@ struct ContentView: View {
         if FileManager.default.fileExists(atPath: url.path) {
             NSWorkspace.shared.activateFileViewerSelecting([url])
         } else {
-            camera.errorMessage = "The last captured file could not be found. It may have been moved or deleted."
+            camera.errorMessage = "Camera couldn't find the last capture. It may have been moved or deleted."
             camera.lastCaptureURL = nil
         }
     }

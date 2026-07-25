@@ -90,7 +90,7 @@ final class CameraManager: NSObject, ObservableObject {
         let cameraGranted = await Self.requestAccess(for: .video)
         guard cameraGranted else {
             isPermissionDenied = true
-            errorMessage = "Camera access is required. Allow access in System Settings → Privacy & Security → Camera, then return to Camera and retry."
+            errorMessage = "Camera access is off. Turn it on in System Settings → Privacy & Security → Camera, then click Retry."
             return
         }
 
@@ -117,7 +117,7 @@ final class CameraManager: NSObject, ObservableObject {
                     if !configured {
                         self.isCameraUnavailable = true
                     } else if self.isCameraUnavailable {
-                        self.errorMessage = "No camera was found. Connect a camera to this Mac and try again."
+                        self.errorMessage = "Camera couldn't find a camera. Connect one, then try again."
                     }
                     continuation.resume()
                 }
@@ -214,7 +214,7 @@ final class CameraManager: NSObject, ObservableObject {
                     guard let selectedDeviceID else {
                         self.session.commitConfiguration()
                         DispatchQueue.main.async {
-                            self.errorMessage = "Could not connect to \"\(device.localizedName)\". This camera may be in use by another app or unavailable on this Mac."
+                            self.errorMessage = "Camera couldn't connect to “\(device.localizedName)”. Another app may be using it."
                             self.isCameraUnavailable = true
                             continuation.resume()
                         }
@@ -232,13 +232,13 @@ final class CameraManager: NSObject, ObservableObject {
                         self.selectedDeviceUniqueID = selectedDeviceID
                         self.isCameraUnavailable = false
                         if selectedDeviceID != device.uniqueID {
-                            self.errorMessage = "Could not switch to “\(device.localizedName)”. The previous camera remains active."
+                            self.errorMessage = "Camera couldn't switch to “\(device.localizedName)”. The previous camera is still active."
                         }
                         continuation.resume()
                     }
                 } catch {
                     DispatchQueue.main.async {
-                        self.errorMessage = "Could not open \"\(device.localizedName)\": \(error.localizedDescription). Make sure the camera is not being used by another application."
+                        self.errorMessage = "Camera couldn't open “\(device.localizedName)”: \(error.localizedDescription). Check that another app isn't using it."
                         continuation.resume()
                     }
                 }
@@ -287,7 +287,7 @@ final class CameraManager: NSObject, ObservableObject {
 
     func capturePhoto() async -> URL? {
         guard !isCapturingPhoto else {
-            errorMessage = "A photo is already being captured. Please wait."
+            errorMessage = "Camera is already taking a photo. Wait for it to finish."
             return nil
         }
         guard !isCameraUnavailable else {
@@ -366,7 +366,7 @@ final class CameraManager: NSObject, ObservableObject {
                         continuation.resume(returning: data)
                     case .failure(let error):
                         DispatchQueue.main.async {
-                            self?.errorMessage = "Could not capture photo: \(error.localizedDescription). Check that the camera is connected and available."
+                            self?.errorMessage = "Camera couldn't take the photo: \(error.localizedDescription). Check that the camera is still connected."
                         }
                         continuation.resume(returning: nil)
                     }
@@ -397,7 +397,7 @@ final class CameraManager: NSObject, ObservableObject {
             return fileURL
         } catch {
             showShutterFlash = false
-            errorMessage = "Could not save photo to \"\(directory.lastPathComponent)\": \(error.localizedDescription). Check that you have write permission for this folder."
+            errorMessage = "Camera couldn't save the photo to “\(directory.lastPathComponent)”: \(error.localizedDescription). Choose another folder in Settings if this keeps happening."
             return nil
         }
     }
@@ -429,7 +429,7 @@ final class CameraManager: NSObject, ObservableObject {
         }
         guard hasAudioAccess else {
             isStartingRecording = false
-            errorMessage = "Microphone access is required for video recording. Allow Camera to access your microphone in System Settings → Privacy & Security → Microphone."
+            errorMessage = "Microphone access is off. Turn it on in System Settings → Privacy & Security → Microphone, then try again."
             return false
         }
 
@@ -485,7 +485,7 @@ final class CameraManager: NSObject, ObservableObject {
                     DispatchQueue.main.async {
                         self.isStartingRecording = false
                         self.releaseActiveSecurityScope()
-                        self.errorMessage = "The camera is not ready to record video. Try switching cameras or restarting the app."
+                        self.errorMessage = "The camera isn't ready to record. Switch cameras or restart Camera."
                         continuation.resume(returning: false)
                     }
                     return
@@ -607,7 +607,7 @@ final class CameraManager: NSObject, ObservableObject {
             device.activeVideoMaxFrameDuration = duration
         } catch {
             DispatchQueue.main.async {
-                self.errorMessage = "Could not set frame rate to \(frameRate.rawValue) fps: \(error.localizedDescription)"
+                self.errorMessage = "Camera couldn't set \(frameRate.rawValue) fps: \(error.localizedDescription)"
             }
             return
         }
@@ -663,7 +663,7 @@ final class CameraManager: NSObject, ObservableObject {
             guard let self else { return }
             self.refreshAvailableDevices()
             if device.uniqueID == self.selectedDeviceUniqueID {
-                self.errorMessage = "\"\(device.localizedName)\" was disconnected. Switching to another camera if available."
+                self.errorMessage = "“\(device.localizedName)” was disconnected. Trying another camera, if one is available."
                 self.isCameraUnavailable = self.availableVideoDevices.isEmpty
                 if self.isRecording {
                     Task { await self.stopRecording() }
@@ -691,7 +691,7 @@ final class CameraManager: NSObject, ObservableObject {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.isCameraUnavailable = true
-            self.errorMessage = "A camera error occurred: \(error.localizedDescription). The app will try to reconnect automatically."
+            self.errorMessage = "The camera stopped working: \(error.localizedDescription). Camera will try to reconnect."
 
             guard !self.isAttemptingRecovery else { return }
             self.isAttemptingRecovery = true
@@ -708,7 +708,7 @@ final class CameraManager: NSObject, ObservableObject {
     @objc private func sessionWasInterrupted(_ notification: Notification) {
         DispatchQueue.main.async { [weak self] in
             self?.isCameraUnavailable = true
-            self?.errorMessage = "Camera session was interrupted. The app will try to reconnect when the interruption ends."
+            self?.errorMessage = "The camera was interrupted. It will reconnect when it becomes available."
         }
     }
 
@@ -757,7 +757,7 @@ final class CameraManager: NSObject, ObservableObject {
 
         guard let videoDevice = preferredDevice else {
             DispatchQueue.main.async {
-                self.errorMessage = "No camera was found on this Mac. Connect a camera and restart the app."
+                self.errorMessage = "Camera couldn't find a camera. Connect one, then click Retry."
                 self.isCameraUnavailable = true
             }
             session.commitConfiguration()
@@ -768,7 +768,7 @@ final class CameraManager: NSObject, ObservableObject {
             let videoInput = try AVCaptureDeviceInput(device: videoDevice)
             guard session.canAddInput(videoInput) else {
                 DispatchQueue.main.async {
-                    self.errorMessage = "Could not connect to the camera. It may be in use by another application."
+                    self.errorMessage = "Camera couldn't connect. Another app may be using the camera."
                     self.isCameraUnavailable = true
                 }
                 session.commitConfiguration()
@@ -782,7 +782,7 @@ final class CameraManager: NSObject, ObservableObject {
             }
         } catch {
             DispatchQueue.main.async {
-                self.errorMessage = "Could not open the camera: \(error.localizedDescription). Make sure no other app is using it."
+                self.errorMessage = "The camera couldn't be opened: \(error.localizedDescription). Check that another app isn't using it."
                 self.isCameraUnavailable = true
             }
             session.commitConfiguration()
@@ -831,7 +831,7 @@ final class CameraManager: NSObject, ObservableObject {
                 }
                 guard let audioDevice = AVCaptureDevice.default(for: .audio) else {
                     DispatchQueue.main.async {
-                        self.errorMessage = "No microphone is available. Connect a microphone and try recording again."
+                        self.errorMessage = "Camera couldn't find a microphone. Connect one, then try recording again."
                         continuation.resume(returning: false)
                     }
                     return
@@ -848,13 +848,13 @@ final class CameraManager: NSObject, ObservableObject {
                     } else {
                         self.session.commitConfiguration()
                         DispatchQueue.main.async {
-                            self.errorMessage = "The selected microphone could not be connected. It may be in use by another app."
+                            self.errorMessage = "Camera couldn't connect to the microphone. Another app may be using it."
                             continuation.resume(returning: false)
                         }
                     }
                 } catch {
                     DispatchQueue.main.async {
-                        self.errorMessage = "Could not enable the microphone: \(error.localizedDescription)."
+                        self.errorMessage = "Camera couldn't use the microphone: \(error.localizedDescription)."
                         continuation.resume(returning: false)
                     }
                 }
@@ -916,7 +916,7 @@ extension CameraManager: AVCaptureFileOutputRecordingDelegate {
                     resumeRecordingFinishContinuations()
                     return
                 }
-                errorMessage = "Recording failed: \(error.localizedDescription). Check the save location and try H.264 in Settings if the selected camera cannot encode HEVC."
+                errorMessage = "Camera couldn't save the recording: \(error.localizedDescription). Check the save folder, or choose H.264 in Settings if this camera doesn't support HEVC."
                 releaseActiveSecurityScope()
                 applyCaptureSettings()
                 resumeRecordingFinishContinuations()
@@ -965,7 +965,7 @@ private nonisolated final class InMemoryPhotoCaptureDelegate: NSObject, AVCaptur
             resumeOnce(.failure(NSError(
                 domain: "CameraManager",
                 code: -1,
-                userInfo: [NSLocalizedDescriptionKey: "Could not process the captured photo."]
+                userInfo: [NSLocalizedDescriptionKey: "Camera couldn't process the photo."]
             )))
             return
         }
@@ -1033,13 +1033,13 @@ enum FileAccessStatus {
     var errorMessage: String? {
         switch self {
         case .accessDenied(let url):
-            return "Camera no longer has permission to access \"\(url.lastPathComponent)\". Open Settings and re-select the folder to restore access."
+            return "Camera can't access “\(url.lastPathComponent)” anymore. Open Settings and choose the folder again."
         case .bookmarkInvalid:
-            return "The saved folder location is no longer valid. Open Settings and choose a new save location."
+            return "Camera can't find the saved folder. Open Settings and choose another one."
         case .defaultUnavailable:
-            return "The Pictures folder could not be found. Open Settings and choose a save location."
+            return "Camera can't find the Pictures folder. Open Settings and choose where to save captures."
         case .defaultCreationFailed(let reason):
-            return "The Pictures folder could not be prepared: \(reason). Open Settings and choose another save location."
+            return "Camera couldn't prepare the Pictures folder: \(reason). Open Settings and choose another folder."
         case .granted, .usingDefault:
             return nil
         }

@@ -18,8 +18,8 @@ enum PhotoFormat: String, CaseIterable, Identifiable, Sendable {
 
     var detail: String {
         switch self {
-        case .heic: return "Smaller file size with excellent quality. Requires macOS High Sierra or later."
-        case .jpeg: return "Larger file size but works with virtually all apps and devices."
+        case .heic: return "Uses less storage at similar quality. Best supported on Apple devices."
+        case .jpeg: return "Uses more storage, but opens in almost any app."
         }
     }
 }
@@ -81,8 +81,8 @@ enum VideoFormat: String, CaseIterable, Identifiable, Sendable {
 
     var detail: String {
         switch self {
-        case .hevc: return "Smaller file size, great quality"
-        case .h264: return "Larger file size, universally compatible"
+        case .hevc: return "Uses less storage at similar quality."
+        case .h264: return "Uses more storage, but works with more apps and devices."
         }
     }
 
@@ -287,7 +287,7 @@ struct AppSettings {
         await withCheckedContinuation { continuation in
             let panel = NSOpenPanel()
             panel.title = "Choose Save Location"
-            panel.message = "Photos and videos captured in Camera will be saved here."
+            panel.message = "Choose where Camera saves new photos and videos."
             panel.prompt = "Choose"
             panel.canChooseDirectories = true
             panel.canChooseFiles = false
@@ -332,7 +332,7 @@ struct SettingsView: View {
                     Button("Reset to Pictures") {
                         AppSettings.clearSaveDirectory()
                         refreshPath()
-                        statusMessage = "Saving to your Pictures folder."
+                        statusMessage = "Photos and videos will be saved to Pictures."
                     }
 
                     Button("Reveal in Finder") {
@@ -424,15 +424,15 @@ struct SettingsView: View {
         do {
             try AppSettings.setSaveDirectoryURL(picked)
             refreshPath()
-            statusMessage = "Save location updated."
+            statusMessage = "Save location changed."
         } catch {
-            statusMessage = "Could not save that location: \(error.localizedDescription)"
+            statusMessage = "Camera couldn't use that folder: \(error.localizedDescription)"
         }
     }
 
     private func revealSaveFolder() {
         guard let url = AppSettings.saveDirectoryURL else {
-            statusMessage = "The save folder is unavailable. Choose a new location."
+            statusMessage = "Camera can't access the save folder. Choose another folder."
             return
         }
         let accessed = url.startAccessingSecurityScopedResource()
@@ -442,7 +442,7 @@ struct SettingsView: View {
             }
         }
         if !NSWorkspace.shared.open(url) {
-            statusMessage = "Could not open “\(url.lastPathComponent)” in Finder."
+            statusMessage = "Finder couldn't open “\(url.lastPathComponent)”."
         }
     }
 }

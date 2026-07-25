@@ -24,7 +24,8 @@ struct ContentView: View {
             CameraPreviewView(
                 session: camera.session,
                 showGrid: showGrid,
-                gridType: gridType
+                gridType: gridType,
+                shouldMirror: isBuiltInCamera
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea()
@@ -483,6 +484,11 @@ struct ContentView: View {
         let minutes = totalSeconds / 60
         let seconds = totalSeconds % 60
         return String(format: "%d:%02d", minutes, seconds)
+    }
+
+    private var isBuiltInCamera: Bool {
+        guard let device = camera.activeVideoDevice else { return false }
+        return device.deviceType == .builtInWideAngleCamera
     }
 }
 

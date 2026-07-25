@@ -6,6 +6,7 @@ struct CameraPreviewView: NSViewRepresentable {
     var session: AVCaptureSession?
     var showGrid: Bool = false
     var gridType: GridType = .threeByThree
+    var shouldMirror: Bool = false
 
     func makeNSView(context: Context) -> PreviewContainerView {
         let view = PreviewContainerView()
@@ -13,6 +14,8 @@ struct CameraPreviewView: NSViewRepresentable {
         view.previewLayer.videoGravity = .resizeAspectFill
         view.showGrid = showGrid
         view.gridType = gridType
+        view.shouldMirror = shouldMirror
+        view.updateMirror()
         return view
     }
 
@@ -22,6 +25,10 @@ struct CameraPreviewView: NSViewRepresentable {
         }
         nsView.showGrid = showGrid
         nsView.gridType = gridType
+        if nsView.shouldMirror != shouldMirror {
+            nsView.shouldMirror = shouldMirror
+            nsView.updateMirror()
+        }
         nsView.updatePreviewFrame()
         nsView.updateGridLayer()
     }
@@ -30,6 +37,7 @@ struct CameraPreviewView: NSViewRepresentable {
         let previewLayer = AVCaptureVideoPreviewLayer()
         var showGrid = false
         var gridType: GridType = .threeByThree
+        var shouldMirror = false
 
         private let gridLayer = CAShapeLayer()
 
@@ -47,7 +55,6 @@ struct CameraPreviewView: NSViewRepresentable {
             wantsLayer = true
             layer?.backgroundColor = NSColor.black.cgColor
             previewLayer.videoGravity = .resizeAspectFill
-            previewLayer.transform = CATransform3DMakeScale(-1, 1, 1)
             layer?.addSublayer(previewLayer)
 
             gridLayer.strokeColor = NSColor(CameraTheme.gridLine).cgColor
@@ -66,6 +73,14 @@ struct CameraPreviewView: NSViewRepresentable {
 
         func updatePreviewFrame() {
             previewLayer.frame = bounds
+        }
+
+        func updateMirror() {
+            if shouldMirror {
+                previewLayer.transform = CATransform3DMakeScale(-1, 1, 1)
+            } else {
+                previewLayer.transform = CATransform3DIdentity
+            }
         }
 
         func updateGridLayer() {

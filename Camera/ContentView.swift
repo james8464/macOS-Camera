@@ -197,11 +197,7 @@ struct ContentView: View {
                     .accessibilityLabel(isEdgeLightOn ? "Edge Light is on" : "Edge Light is off")
                     .accessibilityHint("Turns Edge Light on or off")
 
-                    ControlButton(systemName: "timer", action: {
-                        cycleTimerDuration()
-                    }, isActive: timerDuration != .off)
-                    .accessibilityLabel("Timer: \(timerDuration.title)")
-                    .accessibilityHint("Cycles through the available timer durations")
+                    timerControl
                 }
             } else if !camera.isRecording {
                 Text(AppSettings.videoResolution.title)
@@ -227,6 +223,29 @@ struct ContentView: View {
     }
 
     // MARK: - Controls
+
+    private var timerControl: some View {
+        Button {
+            cycleTimerDuration()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "timer")
+                    .font(.system(size: 17, weight: .semibold))
+
+                Text(timerDuration.title)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(timerDuration == .off ? CameraTheme.controlForeground : CameraTheme.selectedMode)
+            .frame(minWidth: 64, minHeight: 44)
+            .padding(.horizontal, 8)
+            .background(CameraTheme.controlBackground, in: Capsule())
+            .overlay(Capsule().stroke(CameraTheme.controlStroke, lineWidth: 0.5))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Timer: \(timerDuration.title)")
+        .accessibilityHint("Cycles through the available timer durations")
+    }
 
     private var recordingIndicator: some View {
         HStack(spacing: 8) {

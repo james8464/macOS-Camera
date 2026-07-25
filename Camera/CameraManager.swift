@@ -222,6 +222,7 @@ final class CameraManager: NSObject, ObservableObject {
                     }
 
                     self.session.commitConfiguration()
+                    self.publishVideoCapabilities(for: self.videoDeviceInput?.device ?? device)
                     self.applyCaptureSettingsOnQueue(
                         resolution: resolution,
                         frameRate: frameRate,
@@ -565,6 +566,28 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
+    nonisolated private func publishVideoCapabilities(for device: AVCaptureDevice) {
+        let supportedResolutions = Set(VideoResolution.allCases.filter { session.canSetSessionPreset($0.preset) })
+        let frameRates = Set(VideoFrameRate.allCases.filter { frameRate in
+            device.activeFormat.videoSupportedFrameRateRanges.contains {
+                $0.minFrameRate <= Double(frameRate.rawValue)
+                    && Double(frameRate.rawValue) <= $0.maxFrameRate
+            }
+        })
+        let supportedFrameRates = Dictionary(
+            uniqueKeysWithValues: supportedResolutions.map { ($0, frameRates) }
+        )
+
+        let capabilities = VideoCaptureCapabilities(
+            cameraName: device.localizedName,
+            supportedResolutions: supportedResolutions,
+            supportedFrameRates: supportedFrameRates
+        )
+        DispatchQueue.main.async {
+            CameraCapabilitiesStore.shared.update(video: capabilities)
+        }
+    }
+
     nonisolated private func applyCaptureSettingsOnQueue(
         resolution: VideoResolution,
         frameRate: VideoFrameRate,
@@ -617,6 +640,7 @@ final class CameraManager: NSObject, ObservableObject {
             [AVVideoCodecKey: format.codecType.rawValue],
             for: connection
         )
+        publishVideoCapabilities(for: device)
     }
 
     // MARK: - Notifications
@@ -810,6 +834,8 @@ final class CameraManager: NSObject, ObservableObject {
         }
 
         session.commitConfiguration()
+
+        publishVideoCapabilities(for: videoDevice)
 
         applyCaptureSettingsOnQueue(
             resolution: resolution,

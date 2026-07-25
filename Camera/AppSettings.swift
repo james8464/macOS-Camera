@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import AVFoundation
+import Combine
 import Darwin
 
 enum PhotoFormat: String, CaseIterable, Identifiable, Sendable {
@@ -46,6 +47,7 @@ enum VideoResolution: String, CaseIterable, Identifiable, Sendable {
         case .p2160: return .hd4K3840x2160
         }
     }
+
 }
 
 enum VideoFrameRate: Int, CaseIterable, Identifiable, Sendable {
@@ -91,6 +93,54 @@ enum VideoFormat: String, CaseIterable, Identifiable, Sendable {
         case .hevc: return .hevc
         case .h264: return .h264
         }
+    }
+}
+
+struct VideoCaptureCapabilities: Equatable, Sendable {
+    let cameraName: String?
+    let supportedResolutions: Set<VideoResolution>
+    let supportedFrameRates: [VideoResolution: Set<VideoFrameRate>]
+
+    static let unavailable = VideoCaptureCapabilities(
+        cameraName: nil,
+        supportedResolutions: [],
+        supportedFrameRates: [:]
+    )
+
+    var isAvailable: Bool {
+        cameraName != nil
+    }
+
+    func supports(_ resolution: VideoResolution) -> Bool {
+        supportedResolutions.contains(resolution)
+    }
+
+    func supports(_ frameRate: VideoFrameRate, at resolution: VideoResolution) -> Bool {
+        supportedFrameRates[resolution]?.contains(frameRate) == true
+    }
+
+    func preferredResolution(fallingBackFrom resolution: VideoResolution) -> VideoResolution? {
+        supports(resolution) ? resolution : [.p1080, .p720, .p2160].first(where: supports)
+    }
+
+    func preferredFrameRate(
+        fallingBackFrom frameRate: VideoFrameRate,
+        at resolution: VideoResolution
+    ) -> VideoFrameRate? {
+        supports(frameRate, at: resolution)
+            ? frameRate
+            : [.fps30, .fps25, .fps24, .fps60].first { supports($0, at: resolution) }
+    }
+}
+
+@MainActor
+final class CameraCapabilitiesStore: ObservableObject {
+    static let shared = CameraCapabilitiesStore()
+
+    @Published private(set) var video = VideoCaptureCapabilities.unavailable
+
+    func update(video capabilities: VideoCaptureCapabilities) {
+        video = capabilities
     }
 }
 
@@ -303,6 +353,7 @@ struct AppSettings {
 }
 
 struct SettingsView: View {
+    @ObservedObject private var capabilities = CameraCapabilitiesStore.shared
     @State private var saveDirectoryPath = AppSettings.displayPath()
     @State private var statusMessage: String?
     @State private var gridType = AppSettings.gridType.rawValue
@@ -363,13 +414,19 @@ struct SettingsView: View {
             Section("Video Capture") {
                 Picker("Resolution", selection: $videoResolution) {
                     ForEach(VideoResolution.allCases) { res in
-                        Text(res.title).tag(res.rawValue)
+                        Text(res.title)
+                            .tag(res.rawValue)
+                            .disabled(!capabilities.video.supports(res))
+                            .help(capabilities.video.supports(res) ? "" : "Not supported by the active camera")
                     }
                 }
 
                 Picker("Frame Rate", selection: $videoFrameRate) {
                     ForEach(VideoFrameRate.allCases) { rate in
-                        Text(rate.title).tag(rate.rawValue)
+                        Text(rate.title)
+                            .tag(rate.rawValue)
+                            .disabled(!capabilities.video.supports(rate, at: selectedResolution))
+                            .help(capabilities.video.supports(rate, at: selectedResolution) ? "" : "Not supported at this resolution")
                     }
                 }
 
@@ -382,6 +439,7 @@ struct SettingsView: View {
                 Text(VideoFormat(rawValue: videoFormat)?.detail ?? "")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+
             }
 
             Section("Viewfinder") {
@@ -411,11 +469,40 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .padding(20)
         .frame(minWidth: 560, minHeight: 580)
-        .onAppear(perform: refreshPath)
+        .onAppear {
+            refreshPath()
+            normalizeVideoSettings()
+        }
+        .onChange(of: capabilities.video) { _, _ in
+            normalizeVideoSettings()
+        }
     }
 
     private func refreshPath() {
         saveDirectoryPath = AppSettings.displayPath()
+    }
+
+    private var selectedResolution: VideoResolution {
+        VideoResolution(rawValue: videoResolution) ?? .p1080
+    }
+
+    private func normalizeVideoSettings() {
+        let videoCapabilities = capabilities.video
+        guard videoCapabilities.isAvailable,
+              let resolution = videoCapabilities.preferredResolution(fallingBackFrom: selectedResolution)
+        else { return }
+
+        if videoResolution != resolution.rawValue {
+            videoResolution = resolution.rawValue
+        }
+
+        let frameRate = VideoFrameRate(rawValue: videoFrameRate) ?? .fps30
+        if let supportedFrameRate = videoCapabilities.preferredFrameRate(
+            fallingBackFrom: frameRate,
+            at: resolution
+        ), videoFrameRate != supportedFrameRate.rawValue {
+            videoFrameRate = supportedFrameRate.rawValue
+        }
     }
 
     private func chooseFolder() async {

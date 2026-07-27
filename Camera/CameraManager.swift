@@ -310,6 +310,12 @@ final class CameraManager: NSObject, ObservableObject {
     // MARK: - Timer
 
     func startTimer(duration: Int) async -> Bool {
+        guard duration > 0 else {
+            isTimerCountingDown = false
+            timerCount = 0
+            return true
+        }
+
         timerCancelled = false
         isTimerCountingDown = true
 
@@ -713,9 +719,11 @@ final class CameraManager: NSObject, ObservableObject {
         let requestedFPS = Double(frameRate.rawValue)
         guard device.activeFormat.videoSupportedFrameRateRanges.contains(where: {
             $0.minFrameRate <= requestedFPS && requestedFPS <= $0.maxFrameRate
+        }) && activeEffectFrameRateRanges(for: device).allSatisfy({
+            $0.minFrameRate <= requestedFPS && requestedFPS <= $0.maxFrameRate
         }) else {
             DispatchQueue.main.async {
-                self.errorMessage = "\(frameRate.title) is not supported at \(resolution.title) by “\(device.localizedName)”. Choose another frame rate."
+                self.errorMessage = "\(frameRate.title) is not available while a video effect is active. Choose another frame rate."
             }
             return
         }

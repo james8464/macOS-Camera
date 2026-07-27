@@ -180,27 +180,15 @@ struct ContentView: View {
             Spacer()
 
             if selectedMode == .photo {
-                HStack(spacing: 8) {
-                    if camera.systemEffects.hasSupportedEffects {
-                        systemEffectsMenu
-                    }
-
-                    timerControl
-                }
+                timerControl
             } else if !camera.isRecording {
-                HStack(spacing: 8) {
-                    if camera.systemEffects.hasSupportedEffects {
-                        systemEffectsMenu
-                    }
-
-                    Text(AppSettings.videoResolution.title)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(CameraTheme.controlForeground.opacity(0.9))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(CameraTheme.controlBackground, in: Capsule())
-                        .accessibilityLabel("Video resolution: \(AppSettings.videoResolution.title)")
-                }
+                Text(AppSettings.videoResolution.title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(CameraTheme.controlForeground.opacity(0.9))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(CameraTheme.controlBackground, in: Capsule())
+                    .accessibilityLabel("Video resolution: \(AppSettings.videoResolution.title)")
             }
 
             SettingsLink {
@@ -239,58 +227,6 @@ struct ContentView: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Timer: \(timerDuration.title)")
         .accessibilityHint("Cycles through the available timer durations")
-    }
-
-    private var systemEffectsMenu: some View {
-        Menu {
-            systemEffectRow("Portrait", supported: camera.systemEffects.portraitSupported, active: camera.systemEffects.portraitActive)
-            systemEffectRow("Studio Light", supported: camera.systemEffects.studioLightSupported, active: camera.systemEffects.studioLightActive)
-            systemEffectRow("Center Stage", supported: camera.systemEffects.centerStageSupported, active: camera.systemEffects.centerStageActive)
-            if #available(macOS 26.2, *) {
-                systemEffectRow("Edge Light", supported: camera.systemEffects.edgeLightSupported, active: camera.systemEffects.edgeLightActive)
-            }
-            Divider()
-            Text("Change video effects in Control Center.")
-        } label: {
-            Image(systemName: "camera.filters")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(activeSystemEffect ? CameraTheme.selectedMode : CameraTheme.controlForeground)
-                .frame(width: 44, height: 44)
-                .background(CameraTheme.controlBackground, in: Circle())
-                .overlay(Circle().stroke(CameraTheme.controlStroke, lineWidth: 0.5))
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .accessibilityLabel("Video Effects")
-        .accessibilityHint(systemEffectsAccessibilityHint)
-    }
-
-    private func systemEffectRow(_ name: String, supported: Bool, active: Bool) -> some View {
-        Label {
-            Text(supported ? name : "\(name) (Not available)")
-        } icon: {
-            Image(systemName: active ? "checkmark" : "minus")
-        }
-        .disabled(!supported)
-    }
-
-    private var activeSystemEffect: Bool {
-        camera.systemEffects.portraitActive
-            || camera.systemEffects.studioLightActive
-            || camera.systemEffects.centerStageActive
-            || camera.systemEffects.edgeLightActive
-    }
-
-    private var systemEffectsAccessibilityHint: String {
-        let activeEffects = [
-            camera.systemEffects.portraitActive ? "Portrait" : nil,
-            camera.systemEffects.studioLightActive ? "Studio Light" : nil,
-            camera.systemEffects.centerStageActive ? "Center Stage" : nil,
-            camera.systemEffects.edgeLightActive ? "Edge Light" : nil
-        ].compactMap { $0 }
-        return activeEffects.isEmpty
-            ? "Change supported effects in Control Center"
-            : "Active: \(activeEffects.joined(separator: ", ")). Change effects in Control Center"
     }
 
     private var recordingIndicator: some View {

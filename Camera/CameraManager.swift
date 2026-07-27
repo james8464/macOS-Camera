@@ -16,25 +16,8 @@ enum CameraMode: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-nonisolated struct SystemCameraEffects: Equatable, Sendable {
-    var portraitSupported = false
-    var portraitActive = false
-    var studioLightSupported = false
-    var studioLightActive = false
-    var centerStageSupported = false
-    var centerStageActive = false
-    var edgeLightSupported = false
-    var edgeLightActive = false
-
-    var hasSupportedEffects: Bool {
-        portraitSupported || studioLightSupported || centerStageSupported || edgeLightSupported
-    }
-}
-
 @MainActor
 final class CameraManager: NSObject, ObservableObject {
-    private static var systemEffectsObservationContext = 0
-
     @Published var isSessionRunning = false
     @Published var isRecording = false
     @Published var recordingDuration: TimeInterval = 0
@@ -49,7 +32,6 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var showShutterFlash = false
     @Published var isCapturingPhoto = false
     @Published var isStartingRecording = false
-    @Published private(set) var systemEffects = SystemCameraEffects()
 
     let availableModes: [CameraMode] = CameraMode.allCases
     nonisolated let session = AVCaptureSession()
@@ -66,7 +48,6 @@ final class CameraManager: NSObject, ObservableObject {
     private var recordingStartedAt: Date?
     private var hasAudioAccess = false
     private var hasObserversRegistered = false
-    private var hasSystemEffectObservers = false
     private var timerCancelled = false
     private var isAttemptingRecovery = false
     private var activeSecurityScopedURL: URL?
@@ -77,9 +58,6 @@ final class CameraManager: NSObject, ObservableObject {
     deinit {
         recordingTimer?.invalidate()
         removeObserversSync()
-        MainActor.assumeIsolated {
-            removeSystemEffectObservers()
-        }
         if let url = activeSecurityScopedURL {
             url.stopAccessingSecurityScopedResource()
         }
@@ -87,34 +65,6 @@ final class CameraManager: NSObject, ObservableObject {
 
     nonisolated private func removeObserversSync() {
         NotificationCenter.default.removeObserver(self)
-    }
-
-    private func removeSystemEffectObservers() {
-        guard hasSystemEffectObservers else { return }
-        AVCaptureDevice.self.removeObserver(
-            self,
-            forKeyPath: "portraitEffectEnabled",
-            context: &Self.systemEffectsObservationContext
-        )
-        AVCaptureDevice.self.removeObserver(
-            self,
-            forKeyPath: "centerStageEnabled",
-            context: &Self.systemEffectsObservationContext
-        )
-        if #available(macOS 13.0, *) {
-            AVCaptureDevice.self.removeObserver(
-                self,
-                forKeyPath: "studioLightEnabled",
-                context: &Self.systemEffectsObservationContext
-            )
-        }
-        if #available(macOS 26.2, *) {
-            AVCaptureDevice.self.removeObserver(
-                self,
-                forKeyPath: "edgeLightEnabled",
-                context: &Self.systemEffectsObservationContext
-            )
-        }
     }
 
     // MARK: - Permissions
@@ -273,7 +223,6 @@ final class CameraManager: NSObject, ObservableObject {
 
                     self.session.commitConfiguration()
                     self.publishVideoCapabilities(for: self.videoDeviceInput?.device ?? device)
-                    self.publishSystemEffects(for: self.videoDeviceInput?.device ?? device)
                     self.applyCaptureSettingsOnQueue(
                         resolution: resolution,
                         frameRate: frameRate,
@@ -625,13 +574,8 @@ final class CameraManager: NSObject, ObservableObject {
 
     nonisolated private func publishVideoCapabilities(for device: AVCaptureDevice) {
         let supportedResolutions = Set(VideoResolution.allCases.filter { session.canSetSessionPreset($0.preset) })
-        let effectFrameRateRanges = activeEffectFrameRateRanges(for: device)
         let frameRates = Set(VideoFrameRate.allCases.filter { frameRate in
             device.activeFormat.videoSupportedFrameRateRanges.contains {
-                $0.minFrameRate <= Double(frameRate.rawValue)
-                    && Double(frameRate.rawValue) <= $0.maxFrameRate
-            }
-            && effectFrameRateRanges.allSatisfy {
                 $0.minFrameRate <= Double(frameRate.rawValue)
                     && Double(frameRate.rawValue) <= $0.maxFrameRate
             }
@@ -647,48 +591,6 @@ final class CameraManager: NSObject, ObservableObject {
         )
         DispatchQueue.main.async {
             CameraCapabilitiesStore.shared.update(video: capabilities)
-        }
-    }
-
-    nonisolated private func activeEffectFrameRateRanges(for device: AVCaptureDevice) -> [AVFrameRateRange] {
-        var ranges: [AVFrameRateRange] = []
-        if #available(macOS 12.0, *), device.isPortraitEffectActive,
-           let range = device.activeFormat.videoFrameRateRangeForPortraitEffect {
-            ranges.append(range)
-        }
-        if #available(macOS 12.3, *), device.isCenterStageActive,
-           let range = device.activeFormat.videoFrameRateRangeForCenterStage {
-            ranges.append(range)
-        }
-        if #available(macOS 13.0, *), device.isStudioLightActive,
-           let range = device.activeFormat.videoFrameRateRangeForStudioLight {
-            ranges.append(range)
-        }
-        return ranges
-    }
-
-    nonisolated private func publishSystemEffects(for device: AVCaptureDevice) {
-        var effects = SystemCameraEffects()
-
-        if #available(macOS 12.0, *) {
-            effects.portraitSupported = device.activeFormat.isPortraitEffectSupported
-            effects.portraitActive = device.isPortraitEffectActive
-        }
-        if #available(macOS 12.3, *) {
-            effects.centerStageSupported = device.activeFormat.isCenterStageSupported
-            effects.centerStageActive = device.isCenterStageActive
-        }
-        if #available(macOS 13.0, *) {
-            effects.studioLightSupported = device.activeFormat.isStudioLightSupported
-            effects.studioLightActive = device.isStudioLightActive
-        }
-        if #available(macOS 26.2, *) {
-            effects.edgeLightSupported = device.activeFormat.isEdgeLightSupported
-            effects.edgeLightActive = AVCaptureDevice.isEdgeLightActive
-        }
-
-        DispatchQueue.main.async {
-            self.systemEffects = effects
         }
     }
 
@@ -719,11 +621,9 @@ final class CameraManager: NSObject, ObservableObject {
         let requestedFPS = Double(frameRate.rawValue)
         guard device.activeFormat.videoSupportedFrameRateRanges.contains(where: {
             $0.minFrameRate <= requestedFPS && requestedFPS <= $0.maxFrameRate
-        }) && activeEffectFrameRateRanges(for: device).allSatisfy({
-            $0.minFrameRate <= requestedFPS && requestedFPS <= $0.maxFrameRate
         }) else {
             DispatchQueue.main.async {
-                self.errorMessage = "\(frameRate.title) is not available while a video effect is active. Choose another frame rate."
+                self.errorMessage = "\(frameRate.title) is not supported at \(resolution.title) by “\(device.localizedName)”. Choose another frame rate."
             }
             return
         }
@@ -785,61 +685,6 @@ final class CameraManager: NSObject, ObservableObject {
             name: AVCaptureSession.interruptionEndedNotification,
             object: session
         )
-        registerSystemEffectObservers()
-    }
-
-    private func registerSystemEffectObservers() {
-        guard !hasSystemEffectObservers else { return }
-        AVCaptureDevice.self.addObserver(
-            self,
-            forKeyPath: "portraitEffectEnabled",
-            options: [.new],
-            context: &Self.systemEffectsObservationContext
-        )
-        AVCaptureDevice.self.addObserver(
-            self,
-            forKeyPath: "centerStageEnabled",
-            options: [.new],
-            context: &Self.systemEffectsObservationContext
-        )
-        if #available(macOS 13.0, *) {
-            AVCaptureDevice.self.addObserver(
-                self,
-                forKeyPath: "studioLightEnabled",
-                options: [.new],
-                context: &Self.systemEffectsObservationContext
-            )
-        }
-        if #available(macOS 26.2, *) {
-            AVCaptureDevice.self.addObserver(
-                self,
-                forKeyPath: "edgeLightEnabled",
-                options: [.new],
-                context: &Self.systemEffectsObservationContext
-            )
-        }
-        hasSystemEffectObservers = true
-    }
-
-    override func observeValue(
-        forKeyPath keyPath: String?,
-        of object: Any?,
-        change: [NSKeyValueChangeKey: Any]?,
-        context: UnsafeMutableRawPointer?
-    ) {
-        guard context == &Self.systemEffectsObservationContext else {
-            super.observeValue(forKeyPath: keyPath, of: object, change: change, context: context)
-            return
-        }
-        refreshSystemEffects()
-    }
-
-    private func refreshSystemEffects() {
-        sessionQueue.async {
-            guard let device = self.videoDeviceInput?.device else { return }
-            self.publishSystemEffects(for: device)
-            self.publishVideoCapabilities(for: device)
-        }
     }
 
     @objc private func deviceWasDisconnected(_ notification: Notification) {
@@ -1000,7 +845,6 @@ final class CameraManager: NSObject, ObservableObject {
         session.commitConfiguration()
 
         publishVideoCapabilities(for: videoDevice)
-        publishSystemEffects(for: videoDevice)
 
         applyCaptureSettingsOnQueue(
             resolution: resolution,

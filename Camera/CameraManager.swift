@@ -33,6 +33,8 @@ nonisolated struct SystemCameraEffects: Equatable, Sendable {
 
 @MainActor
 final class CameraManager: NSObject, ObservableObject {
+    private static var systemEffectsObservationContext = 0
+
     @Published var isSessionRunning = false
     @Published var isRecording = false
     @Published var recordingDuration: TimeInterval = 0
@@ -89,13 +91,29 @@ final class CameraManager: NSObject, ObservableObject {
 
     private func removeSystemEffectObservers() {
         guard hasSystemEffectObservers else { return }
-        AVCaptureDevice.self.removeObserver(self, forKeyPath: "portraitEffectEnabled")
-        AVCaptureDevice.self.removeObserver(self, forKeyPath: "centerStageEnabled")
+        AVCaptureDevice.self.removeObserver(
+            self,
+            forKeyPath: "portraitEffectEnabled",
+            context: &Self.systemEffectsObservationContext
+        )
+        AVCaptureDevice.self.removeObserver(
+            self,
+            forKeyPath: "centerStageEnabled",
+            context: &Self.systemEffectsObservationContext
+        )
         if #available(macOS 13.0, *) {
-            AVCaptureDevice.self.removeObserver(self, forKeyPath: "studioLightEnabled")
+            AVCaptureDevice.self.removeObserver(
+                self,
+                forKeyPath: "studioLightEnabled",
+                context: &Self.systemEffectsObservationContext
+            )
         }
         if #available(macOS 26.2, *) {
-            AVCaptureDevice.self.removeObserver(self, forKeyPath: "edgeLightEnabled")
+            AVCaptureDevice.self.removeObserver(
+                self,
+                forKeyPath: "edgeLightEnabled",
+                context: &Self.systemEffectsObservationContext
+            )
         }
     }
 
@@ -764,13 +782,33 @@ final class CameraManager: NSObject, ObservableObject {
 
     private func registerSystemEffectObservers() {
         guard !hasSystemEffectObservers else { return }
-        AVCaptureDevice.self.addObserver(self, forKeyPath: "portraitEffectEnabled", options: [.new], context: nil)
-        AVCaptureDevice.self.addObserver(self, forKeyPath: "centerStageEnabled", options: [.new], context: nil)
+        AVCaptureDevice.self.addObserver(
+            self,
+            forKeyPath: "portraitEffectEnabled",
+            options: [.new],
+            context: &Self.systemEffectsObservationContext
+        )
+        AVCaptureDevice.self.addObserver(
+            self,
+            forKeyPath: "centerStageEnabled",
+            options: [.new],
+            context: &Self.systemEffectsObservationContext
+        )
         if #available(macOS 13.0, *) {
-            AVCaptureDevice.self.addObserver(self, forKeyPath: "studioLightEnabled", options: [.new], context: nil)
+            AVCaptureDevice.self.addObserver(
+                self,
+                forKeyPath: "studioLightEnabled",
+                options: [.new],
+                context: &Self.systemEffectsObservationContext
+            )
         }
         if #available(macOS 26.2, *) {
-            AVCaptureDevice.self.addObserver(self, forKeyPath: "edgeLightEnabled", options: [.new], context: nil)
+            AVCaptureDevice.self.addObserver(
+                self,
+                forKeyPath: "edgeLightEnabled",
+                options: [.new],
+                context: &Self.systemEffectsObservationContext
+            )
         }
         hasSystemEffectObservers = true
     }
@@ -781,7 +819,7 @@ final class CameraManager: NSObject, ObservableObject {
         change: [NSKeyValueChangeKey: Any]?,
         context: UnsafeMutableRawPointer?
     ) {
-        guard object as? AVCaptureDevice.Type === AVCaptureDevice.self else {
+        guard context == &Self.systemEffectsObservationContext else {
             super.observeValue(forKeyPath: keyPath, of: object, change: change, context: context)
             return
         }

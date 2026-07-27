@@ -12,7 +12,6 @@ struct ContentView: View {
     @State private var showError = false
     @State private var showTimerCountdown = false
     @State private var timerCount = 0
-    @State private var isEdgeLightOn = false
     @State private var timerDuration = AppSettings.timerDuration
     @State private var videoResolution = AppSettings.videoResolution
     @State private var videoFrameRate = AppSettings.videoFrameRate
@@ -40,13 +39,6 @@ struct ContentView: View {
                 .frame(height: 200)
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .allowsHitTesting(false)
-
-            if isEdgeLightOn {
-                EdgeLightOverlay()
-                    .transition(.opacity)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
 
             VStack(spacing: 0) {
                 topBar
@@ -189,24 +181,26 @@ struct ContentView: View {
 
             if selectedMode == .photo {
                 HStack(spacing: 8) {
-                    ControlButton(systemName: isEdgeLightOn ? "light.max" : "light.min", action: {
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                            isEdgeLightOn.toggle()
-                        }
-                    }, isActive: isEdgeLightOn)
-                    .accessibilityLabel(isEdgeLightOn ? "Edge Light is on" : "Edge Light is off")
-                    .accessibilityHint("Turns Edge Light on or off")
+                    if camera.systemEffects.hasSupportedEffects {
+                        systemEffectsMenu
+                    }
 
                     timerControl
                 }
             } else if !camera.isRecording {
-                Text(AppSettings.videoResolution.title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(CameraTheme.controlForeground.opacity(0.9))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(CameraTheme.controlBackground, in: Capsule())
-                    .accessibilityLabel("Video resolution: \(AppSettings.videoResolution.title)")
+                HStack(spacing: 8) {
+                    if camera.systemEffects.hasSupportedEffects {
+                        systemEffectsMenu
+                    }
+
+                    Text(AppSettings.videoResolution.title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(CameraTheme.controlForeground.opacity(0.9))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(CameraTheme.controlBackground, in: Capsule())
+                        .accessibilityLabel("Video resolution: \(AppSettings.videoResolution.title)")
+                }
             }
 
             SettingsLink {
@@ -245,6 +239,58 @@ struct ContentView: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Timer: \(timerDuration.title)")
         .accessibilityHint("Cycles through the available timer durations")
+    }
+
+    private var systemEffectsMenu: some View {
+        Menu {
+            systemEffectRow("Portrait", supported: camera.systemEffects.portraitSupported, active: camera.systemEffects.portraitActive)
+            systemEffectRow("Studio Light", supported: camera.systemEffects.studioLightSupported, active: camera.systemEffects.studioLightActive)
+            systemEffectRow("Center Stage", supported: camera.systemEffects.centerStageSupported, active: camera.systemEffects.centerStageActive)
+            if #available(macOS 26.2, *) {
+                systemEffectRow("Edge Light", supported: camera.systemEffects.edgeLightSupported, active: camera.systemEffects.edgeLightActive)
+            }
+            Divider()
+            Text("Change video effects in Control Center.")
+        } label: {
+            Image(systemName: "camera.filters")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(activeSystemEffect ? CameraTheme.selectedMode : CameraTheme.controlForeground)
+                .frame(width: 44, height: 44)
+                .background(CameraTheme.controlBackground, in: Circle())
+                .overlay(Circle().stroke(CameraTheme.controlStroke, lineWidth: 0.5))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .accessibilityLabel("Video Effects")
+        .accessibilityHint(systemEffectsAccessibilityHint)
+    }
+
+    private func systemEffectRow(_ name: String, supported: Bool, active: Bool) -> some View {
+        Label {
+            Text(supported ? name : "\(name) (Not available)")
+        } icon: {
+            Image(systemName: active ? "checkmark" : "minus")
+        }
+        .disabled(!supported)
+    }
+
+    private var activeSystemEffect: Bool {
+        camera.systemEffects.portraitActive
+            || camera.systemEffects.studioLightActive
+            || camera.systemEffects.centerStageActive
+            || camera.systemEffects.edgeLightActive
+    }
+
+    private var systemEffectsAccessibilityHint: String {
+        let activeEffects = [
+            camera.systemEffects.portraitActive ? "Portrait" : nil,
+            camera.systemEffects.studioLightActive ? "Studio Light" : nil,
+            camera.systemEffects.centerStageActive ? "Center Stage" : nil,
+            camera.systemEffects.edgeLightActive ? "Edge Light" : nil
+        ].compactMap { $0 }
+        return activeEffects.isEmpty
+            ? "Change supported effects in Control Center"
+            : "Active: \(activeEffects.joined(separator: ", ")). Change effects in Control Center"
     }
 
     private var recordingIndicator: some View {
@@ -567,44 +613,6 @@ struct ContentView: View {
             || camera.isStartingRecording
             || camera.isCapturingPhoto
             || camera.isTimerCountingDown
-    }
-}
-
-private struct EdgeLightOverlay: View {
-    var body: some View {
-        ZStack {
-            Rectangle()
-                .stroke(Color.white.opacity(0.75), lineWidth: 44)
-                .blur(radius: 18)
-                .padding(12)
-
-            Rectangle()
-                .stroke(Color.white.opacity(0.95), lineWidth: 10)
-                .padding(5)
-        }
-        .ignoresSafeArea()
-    }
-}
-
-struct ControlButton: View {
-    let systemName: String
-    let action: () -> Void
-    let isActive: Bool
-    var accessibilityLabel: String?
-    var accessibilityHint: String?
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(isActive ? CameraTheme.selectedMode : CameraTheme.controlForeground)
-                .frame(width: 44, height: 44)
-                .background(CameraTheme.controlBackground, in: Circle())
-                .overlay(Circle().stroke(CameraTheme.controlStroke, lineWidth: 0.5))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(accessibilityLabel ?? systemName)
-        .accessibilityHint(accessibilityHint ?? "")
     }
 }
 

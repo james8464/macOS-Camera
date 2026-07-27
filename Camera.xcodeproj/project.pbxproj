@@ -261,9 +261,9 @@
 				ENABLE_USER_SELECTED_FILES = readwrite;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.photography";
-				INFOPLIST_KEY_NSCameraUsageDescription = "Camera access lets you preview the image and take photos or videos. The app does not send your camera feed anywhere.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Camera access is used for the viewfinder and for capturing photos and videos. Your camera feed stays on this Mac.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 James. All rights reserved.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Microphone access adds sound to videos you record. Audio is saved only as part of the video file.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Microphone access adds sound to videos you record. Audio is saved only with the video file.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -297,9 +297,9 @@
 				ENABLE_USER_SELECTED_FILES = readwrite;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.photography";
-				INFOPLIST_KEY_NSCameraUsageDescription = "Camera access lets you preview the image and take photos or videos. The app does not send your camera feed anywhere.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Camera access is used for the viewfinder and for capturing photos and videos. Your camera feed stays on this Mac.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 James. All rights reserved.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Microphone access adds sound to videos you record. Audio is saved only as part of the video file.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Microphone access adds sound to videos you record. Audio is saved only with the video file.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",

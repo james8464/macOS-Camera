@@ -336,7 +336,7 @@ struct AppSettings {
     static func pickDirectory() async -> URL? {
         await withCheckedContinuation { continuation in
             let panel = NSOpenPanel()
-            panel.title = "Choose Save Location"
+            panel.title = "Choose save location"
             panel.message = "Choose where Camera saves new photos and videos."
             panel.prompt = "Choose"
             panel.canChooseDirectories = true
@@ -366,7 +366,7 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section("Save Location") {
+            Section("Save location") {
                 LabeledContent("Folder") {
                     Text(saveDirectoryPath)
                         .lineLimit(1)
@@ -376,7 +376,7 @@ struct SettingsView: View {
                 }
 
                 HStack {
-                    Button("Choose...") {
+                    Button("Choose…") {
                         Task { await chooseFolder() }
                     }
 
@@ -393,7 +393,7 @@ struct SettingsView: View {
                 }
             }
 
-            Section("Photo Capture") {
+            Section("Photo capture") {
                 Picker("Format", selection: $photoFormat) {
                     ForEach(PhotoFormat.allCases) { format in
                         Text(format.title).tag(format.rawValue)
@@ -411,7 +411,7 @@ struct SettingsView: View {
                 }
             }
 
-            Section("Video Capture") {
+            Section("Video capture") {
                 Picker("Resolution", selection: $videoResolution) {
                     ForEach(VideoResolution.allCases) { res in
                         Text(res.title)
@@ -455,7 +455,7 @@ struct SettingsView: View {
             }
 
             Section("General") {
-                Toggle("Preserve Camera Mode", isOn: $preserveSettings)
+                Toggle("Preserve camera mode", isOn: $preserveSettings)
                     .help("Open in the last-used Photo or Video mode")
             }
 

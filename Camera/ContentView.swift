@@ -384,11 +384,11 @@ struct ContentView: View {
                 .accessibilityHidden(true)
 
             if camera.isPermissionDenied {
-                Text("Camera Access Required")
+                Text("Camera access required")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(.white)
 
-                Text(camera.errorMessage ?? "Camera access is off. Turn it on in System Settings → Privacy & Security → Camera, then click Retry.")
+                Text(camera.errorMessage ?? "Camera access is off. Turn it on in System Settings → Privacy & Security → Camera, then try again.")
                     .font(.system(size: 14))
                     .foregroundStyle(.white.opacity(0.8))
                     .multilineTextAlignment(.center)
@@ -410,7 +410,7 @@ struct ContentView: View {
                 }
                 .controlSize(.large)
             } else {
-                Text("No Camera Available")
+                Text("No camera available")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(.white)
 
@@ -421,7 +421,7 @@ struct ContentView: View {
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: 360)
                 } else {
-                    Text("Camera couldn't find a camera. Connect one, then click Retry.")
+                    Text("Camera couldn't find a camera. Connect one, then try again.")
                         .font(.system(size: 14))
                         .foregroundStyle(.white.opacity(0.8))
                         .multilineTextAlignment(.center)

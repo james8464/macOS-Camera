@@ -90,7 +90,7 @@ final class CameraManager: NSObject, ObservableObject {
         let cameraGranted = await Self.requestAccess(for: .video)
         guard cameraGranted else {
             isPermissionDenied = true
-            errorMessage = "Camera access is off. Turn it on in System Settings → Privacy & Security → Camera, then click Retry."
+            errorMessage = "Camera access is off. Turn it on in System Settings → Privacy & Security → Camera, then try again."
             return
         }
 
@@ -781,7 +781,7 @@ final class CameraManager: NSObject, ObservableObject {
 
         guard let videoDevice = preferredDevice else {
             DispatchQueue.main.async {
-                self.errorMessage = "Camera couldn't find a camera. Connect one, then click Retry."
+                self.errorMessage = "Camera couldn't find a camera. Connect one, then try again."
                 self.isCameraUnavailable = true
             }
             session.commitConfiguration()

@@ -32,6 +32,7 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var showShutterFlash = false
     @Published var isCapturingPhoto = false
     @Published var isStartingRecording = false
+    @Published private(set) var activity: CameraActivity = .starting
 
     let availableModes: [CameraMode] = CameraMode.allCases
     nonisolated let session = AVCaptureSession()
@@ -54,9 +55,11 @@ final class CameraManager: NSObject, ObservableObject {
     private var shouldApplySettingsAfterCapture = false
     private var recordingStartGeneration = 0
     private var recordingFinishContinuations: [CheckedContinuation<Void, Never>] = []
+    private var activityResetTask: Task<Void, Never>?
 
     deinit {
         recordingTimer?.invalidate()
+        activityResetTask?.cancel()
         removeObserversSync()
         if let url = activeSecurityScopedURL {
             url.stopAccessingSecurityScopedResource()
@@ -87,6 +90,7 @@ final class CameraManager: NSObject, ObservableObject {
     // MARK: - Session
 
     func start() async {
+        setActivity(.starting)
         let cameraGranted = await Self.requestAccess(for: .video)
         guard cameraGranted else {
             isPermissionDenied = true
@@ -118,6 +122,9 @@ final class CameraManager: NSObject, ObservableObject {
                         self.isCameraUnavailable = true
                     } else if self.isCameraUnavailable {
                         self.errorMessage = "Camera couldn't find a camera. Connect one, then try again."
+                    }
+                    if self.isSessionRunning {
+                        self.setActivity(.ready)
                     }
                     continuation.resume()
                 }
@@ -181,6 +188,7 @@ final class CameraManager: NSObject, ObservableObject {
             return
         }
         guard device.uniqueID != selectedDeviceUniqueID else { return }
+        setActivity(.switching)
         let resolution = AppSettings.videoResolution
         let frameRate = AppSettings.videoFrameRate
         let format = AppSettings.videoFormat
@@ -188,7 +196,10 @@ final class CameraManager: NSObject, ObservableObject {
         await withCheckedContinuation { continuation in
             sessionQueue.async {
                 guard self.session.isRunning else {
-                    continuation.resume()
+                    DispatchQueue.main.async {
+                        self.setActivity(.starting)
+                        continuation.resume()
+                    }
                     return
                 }
 
@@ -216,6 +227,7 @@ final class CameraManager: NSObject, ObservableObject {
                         DispatchQueue.main.async {
                             self.errorMessage = "Camera couldn't connect to “\(device.localizedName)”. Another app may be using it."
                             self.isCameraUnavailable = true
+                            self.setActivity(.ready)
                             continuation.resume()
                         }
                         return
@@ -235,11 +247,13 @@ final class CameraManager: NSObject, ObservableObject {
                         if selectedDeviceID != device.uniqueID {
                             self.errorMessage = "Camera couldn't switch to “\(device.localizedName)”. The previous camera is still active."
                         }
+                        self.setActivity(.ready)
                         continuation.resume()
                     }
                 } catch {
                     DispatchQueue.main.async {
                         self.errorMessage = "Camera couldn't open “\(device.localizedName)”: \(error.localizedDescription). Check that another app isn't using it."
+                        self.setActivity(.ready)
                         continuation.resume()
                     }
                 }
@@ -428,14 +442,17 @@ final class CameraManager: NSObject, ObservableObject {
         recordingStartGeneration += 1
         let startGeneration = recordingStartGeneration
         isStartingRecording = true
+        setActivity(.startingRecording)
 
         hasAudioAccess = await Self.requestAccess(for: .audio)
         guard startGeneration == recordingStartGeneration else {
             isStartingRecording = false
+            returnToReadyActivity()
             return false
         }
         guard hasAudioAccess else {
             isStartingRecording = false
+            returnToReadyActivity()
             errorMessage = "Microphone access is off. Turn it on in System Settings → Privacy & Security → Microphone, then try again."
             return false
         }
@@ -450,17 +467,20 @@ final class CameraManager: NSObject, ObservableObject {
             targetDirectory = url
         case .accessDenied, .bookmarkInvalid, .defaultUnavailable, .defaultCreationFailed:
             isStartingRecording = false
+            returnToReadyActivity()
             errorMessage = accessStatus.errorMessage
             return false
         }
 
         guard await ensureAudioInputConfigured() else {
             isStartingRecording = false
+            returnToReadyActivity()
             releaseActiveSecurityScope()
             return false
         }
         guard startGeneration == recordingStartGeneration else {
             isStartingRecording = false
+            returnToReadyActivity()
             releaseActiveSecurityScope()
             return false
         }
@@ -482,6 +502,7 @@ final class CameraManager: NSObject, ObservableObject {
                 guard !self.movieOutput.isRecording else {
                     DispatchQueue.main.async {
                         self.isStartingRecording = false
+                        self.returnToReadyActivity()
                         self.releaseActiveSecurityScope()
                         continuation.resume(returning: false)
                     }
@@ -491,6 +512,7 @@ final class CameraManager: NSObject, ObservableObject {
                 guard self.movieOutput.connection(with: .video)?.isEnabled == true else {
                     DispatchQueue.main.async {
                         self.isStartingRecording = false
+                        self.returnToReadyActivity()
                         self.releaseActiveSecurityScope()
                         self.errorMessage = "The camera isn't ready to record. Switch cameras or restart Camera."
                         continuation.resume(returning: false)
@@ -521,6 +543,9 @@ final class CameraManager: NSObject, ObservableObject {
         recordingStartGeneration += 1
         isStartingRecording = false
         let shouldAwaitDelegate = isRecording
+        if !shouldAwaitDelegate {
+            returnToReadyActivity()
+        }
 
         await withCheckedContinuation { continuation in
             recordingFinishContinuations.append(continuation)
@@ -530,6 +555,7 @@ final class CameraManager: NSObject, ObservableObject {
                 } else if !shouldAwaitDelegate {
                     DispatchQueue.main.async {
                         self.isStartingRecording = false
+                        self.returnToReadyActivity()
                         self.releaseActiveSecurityScope()
                         self.resumeRecordingFinishContinuations()
                     }
@@ -540,6 +566,30 @@ final class CameraManager: NSObject, ObservableObject {
 
     func registerCapture(at url: URL) {
         lastCaptureURL = url
+        showSavedStatus(folderName: url.deletingLastPathComponent().lastPathComponent)
+    }
+
+    private func setActivity(_ activity: CameraActivity) {
+        activityResetTask?.cancel()
+        activityResetTask = nil
+        self.activity = activity
+    }
+
+    private func returnToReadyActivity() {
+        setActivity(isSessionRunning ? .ready : .starting)
+    }
+
+    private func showSavedStatus(folderName: String) {
+        setActivity(.saving(folderName: folderName))
+        activityResetTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(1.5))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            self?.returnToReadyActivity()
+        }
     }
 
     private func releaseActiveSecurityScope() {
@@ -926,6 +976,7 @@ extension CameraManager: AVCaptureFileOutputRecordingDelegate {
         Task { @MainActor in
             isStartingRecording = false
             isRecording = true
+            setActivity(.recording)
             recordingStartedAt = Date()
             startRecordingTimer()
         }
@@ -952,6 +1003,7 @@ extension CameraManager: AVCaptureFileOutputRecordingDelegate {
                     return
                 }
                 errorMessage = "Camera couldn't save the recording: \(error.localizedDescription). Check the save folder, or choose H.264 in Settings if this camera doesn't support HEVC."
+                returnToReadyActivity()
                 releaseActiveSecurityScope()
                 applyCaptureSettings()
                 resumeRecordingFinishContinuations()

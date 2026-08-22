@@ -16,6 +16,15 @@ final class CameraPresentationStateTests: XCTestCase {
         XCTAssertTrue(CameraActivity.saving(folderName: "Pictures").presentation.allowsCapture)
     }
 
+    func testStartingRecordingBlocksCaptureButRecordingAllowsStop() {
+        XCTAssertFalse(CameraActivity.startingRecording.presentation.allowsCapture)
+        XCTAssertTrue(CameraActivity.recording.presentation.allowsCapture)
+    }
+
+    func testReadyPresentationHasNoStatusMessage() {
+        XCTAssertNil(CameraActivity.ready.presentation.message)
+    }
+
     func testCommandsRespectBusyAndDeviceState() {
         XCTAssertEqual(CameraCommandAvailability(activity: .ready,
                                                   isRecording: false,
@@ -27,6 +36,19 @@ final class CameraPresentationStateTests: XCTestCase {
                                                   isRecording: false,
                                                   cameraCount: 2,
                                                   hasLastCapture: false).canCapture)
+    }
+
+    func testRecordingCommandAvailabilityKeepsStopAvailable() {
+        XCTAssertFalse(CameraCommandAvailability(activity: .startingRecording,
+                                                  isRecording: false,
+                                                  cameraCount: 2,
+                                                  hasLastCapture: true).canCapture)
+        XCTAssertEqual(CameraCommandAvailability(activity: .recording,
+                                                  isRecording: true,
+                                                  cameraCount: 2,
+                                                  hasLastCapture: true),
+                       .init(canChangeMode: false, canCapture: true,
+                             canSwitchCamera: false, canShowLastCapture: true))
     }
 
     func testTimerMenuTitlesAreExplicit() {

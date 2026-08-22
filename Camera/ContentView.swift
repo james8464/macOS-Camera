@@ -25,7 +25,8 @@ struct ContentView: View {
                 session: camera.session,
                 showGrid: showGrid,
                 gridType: gridType,
-                shouldMirror: isBuiltInCamera
+                shouldMirror: isBuiltInCamera,
+                selectedDeviceUniqueID: camera.selectedDeviceUniqueID
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea()
@@ -47,10 +48,8 @@ struct ContentView: View {
 
                 Spacer()
 
-                if camera.isRecording || showTimerCountdown {
-                    recordingIndicator
-                        .padding(.bottom, 16)
-                }
+                statusSlot
+                    .padding(.bottom, 16)
 
                 bottomControls
                     .padding(.horizontal, 24)
@@ -168,7 +167,7 @@ struct ContentView: View {
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
-                .disabled(isCaptureBusy)
+                .disabled(!commandAvailability.canSwitchCamera || camera.isCapturingPhoto || camera.isTimerCountingDown)
                 .accessibilityLabel("Select camera: \(currentDeviceName)")
             } else {
                 Text(currentDeviceName)
@@ -261,11 +260,40 @@ struct ContentView: View {
         )
     }
 
+    private var statusSlot: some View {
+        Group {
+            if showTimerCountdown || camera.isRecording {
+                recordingIndicator
+            } else if let message = camera.activity.presentation.message,
+                      let systemImage = camera.activity.presentation.systemImage {
+                activityIndicator(message: message, systemImage: systemImage)
+            } else {
+                Color.clear
+            }
+        }
+        .frame(height: 64)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func activityIndicator(message: String, systemImage: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: systemImage)
+                .font(.system(size: 15, weight: .semibold))
+            Text(message)
+                .font(.system(size: 15, weight: .semibold))
+        }
+        .foregroundStyle(CameraTheme.controlForeground)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color.black.opacity(0.5), in: Capsule())
+        .accessibilityElement(children: .combine)
+    }
+
     private var bottomControls: some View {
         VStack(spacing: 20) {
             ModePickerView(selectedMode: $selectedMode, availableModes: camera.availableModes)
                 .frame(height: 44)
-                .disabled(camera.isRecording || camera.isStartingRecording || camera.isCapturingPhoto || camera.isTimerCountingDown)
+                .disabled(!commandAvailability.canChangeMode || camera.isCapturingPhoto || camera.isTimerCountingDown)
 
             HStack(spacing: 0) {
                 flipCameraButton
@@ -299,7 +327,7 @@ struct ContentView: View {
                 .overlay(Circle().stroke(CameraTheme.controlStroke, lineWidth: 0.5))
         }
         .buttonStyle(.plain)
-        .disabled(camera.availableVideoDevices.count <= 1 || isCaptureBusy)
+        .disabled(!commandAvailability.canSwitchCamera || camera.isCapturingPhoto || camera.isTimerCountingDown)
         .accessibilityLabel("Switch camera")
         .accessibilityHint("Uses the next available camera")
     }
@@ -316,8 +344,8 @@ struct ContentView: View {
                 .overlay(Circle().stroke(CameraTheme.controlStroke, lineWidth: 0.5))
         }
         .buttonStyle(.plain)
-        .disabled(camera.lastCaptureURL == nil)
-        .opacity(camera.lastCaptureURL == nil ? 0.4 : 1.0)
+        .disabled(!commandAvailability.canShowLastCapture)
+        .opacity(commandAvailability.canShowLastCapture ? 1.0 : 0.4)
         .accessibilityLabel("Open last capture in Finder")
         .accessibilityHint("Shows the most recent photo or video in Finder")
     }
@@ -348,8 +376,8 @@ struct ContentView: View {
         }
         .buttonStyle(.plain)
         .keyboardShortcut(.space, modifiers: [])
-        .disabled(camera.isStartingRecording || (camera.isCapturingPhoto && !camera.isTimerCountingDown))
-        .opacity(camera.isStartingRecording || (camera.isCapturingPhoto && !camera.isTimerCountingDown) ? 0.65 : 1)
+        .disabled(!commandAvailability.canCapture || (camera.isCapturingPhoto && !camera.isTimerCountingDown))
+        .opacity(!commandAvailability.canCapture || (camera.isCapturingPhoto && !camera.isTimerCountingDown) ? 0.65 : 1)
         .scaleEffect(isShutterAnimating ? 0.94 : 1.0)
         .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.7), value: isShutterAnimating)
         .accessibilityLabel(shutterAccessibilityLabel)
@@ -544,11 +572,13 @@ struct ContentView: View {
         return device.deviceType == .builtInWideAngleCamera
     }
 
-    private var isCaptureBusy: Bool {
-        camera.isRecording
-            || camera.isStartingRecording
-            || camera.isCapturingPhoto
-            || camera.isTimerCountingDown
+    private var commandAvailability: CameraCommandAvailability {
+        CameraCommandAvailability(
+            activity: camera.activity,
+            isRecording: camera.isRecording,
+            cameraCount: camera.availableVideoDevices.count,
+            hasLastCapture: camera.lastCaptureURL != nil
+        )
     }
 }
 

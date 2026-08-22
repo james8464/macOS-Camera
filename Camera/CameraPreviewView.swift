@@ -8,6 +8,7 @@ struct LiveCameraPreview: NSViewRepresentable {
     var showGrid: Bool = false
     var gridType: GridType = .threeByThree
     var shouldMirror: Bool = false
+    var selectedDeviceUniqueID: String?
 
     func makeNSView(context: Context) -> PreviewContainerView {
         let view = PreviewContainerView()
@@ -16,6 +17,7 @@ struct LiveCameraPreview: NSViewRepresentable {
         view.showGrid = showGrid
         view.gridType = gridType
         view.shouldMirror = shouldMirror
+        view.selectedDeviceUniqueID = selectedDeviceUniqueID
         view.animationsEnabled = !reduceMotion
         view.updateMirror()
         view.fadeInIfNeeded()
@@ -33,6 +35,7 @@ struct LiveCameraPreview: NSViewRepresentable {
             nsView.shouldMirror = shouldMirror
             nsView.updateMirror()
         }
+        nsView.transitionForDeviceChange(to: selectedDeviceUniqueID)
         nsView.fadeInIfNeeded()
         nsView.updatePreviewFrame()
         nsView.updateGridLayer()
@@ -44,6 +47,7 @@ struct LiveCameraPreview: NSViewRepresentable {
         var gridType: GridType = .threeByThree
         var shouldMirror = false
         var animationsEnabled = true
+        var selectedDeviceUniqueID: String?
 
         private let gridLayer = CAShapeLayer()
 
@@ -94,6 +98,14 @@ struct LiveCameraPreview: NSViewRepresentable {
             fade.duration = 0.25
             previewLayer.add(fade, forKey: "previewFadeIn")
             previewLayer.opacity = 1
+        }
+
+        func transitionForDeviceChange(to deviceUniqueID: String?) {
+            guard selectedDeviceUniqueID != deviceUniqueID else { return }
+            selectedDeviceUniqueID = deviceUniqueID
+            previewLayer.removeAnimation(forKey: "previewFadeIn")
+            previewLayer.opacity = 0
+            fadeInIfNeeded()
         }
 
         func updateMirror() {

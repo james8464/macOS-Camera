@@ -338,7 +338,7 @@ git add docs/superpowers/plans/2026-08-22-camera-native-polish.md Camera CameraT
 git commit -m "docs(camera): record native polish verification"
 ```
 
-- [ ] **Step 6: Push without force and verify the remote SHA**
+- [x] **Step 6: Push without force and verify the remote SHA**
 
 ```bash
 git push origin codex/camera-polish

@@ -5,27 +5,28 @@ import Combine
 
 struct ContentView: View {
     @StateObject private var camera = CameraManager()
-    @State private var selectedMode: CameraMode = .photo
+    @State private var selectedMode = AppSettings.selectedMode
     @State private var selectedDeviceID: String?
-    @State private var saveDirectoryPath = AppSettings.displayPath()
     @State private var showGrid = AppSettings.showGrid
     @State private var gridType = AppSettings.gridType
     @State private var showError = false
-    @State private var errorMessage = ""
     @State private var showTimerCountdown = false
     @State private var timerCount = 0
-    @State private var isSessionReady = false
-    @State private var isTorchOn = false
     @State private var timerDuration = AppSettings.timerDuration
+    @State private var videoResolution = AppSettings.videoResolution
+    @State private var videoFrameRate = AppSettings.videoFrameRate
+    @State private var videoFormat = AppSettings.videoFormat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isShutterAnimating = false
 
     var body: some View {
         ZStack {
-            CameraPreviewView(
+            LiveCameraPreview(
                 session: camera.session,
                 showGrid: showGrid,
                 gridType: gridType,
-                shouldMirror: isBuiltInCamera
+                shouldMirror: isBuiltInCamera,
+                selectedDeviceUniqueID: camera.selectedDeviceUniqueID
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea()
@@ -47,10 +48,8 @@ struct ContentView: View {
 
                 Spacer()
 
-                if camera.isRecording || showTimerCountdown {
-                    recordingIndicator
-                        .padding(.bottom, 16)
-                }
+                statusSlot
+                    .padding(.bottom, 16)
 
                 bottomControls
                     .padding(.horizontal, 24)
@@ -62,28 +61,52 @@ struct ContentView: View {
             } else if let message = camera.errorMessage, !message.isEmpty, showError {
                 errorBanner(message)
             }
+
+            if camera.showShutterFlash {
+                Color.white
+                    .ignoresSafeArea()
+                    .transition(.opacity)
+                    .accessibilityHidden(true)
+            }
         }
+        .animation(
+            reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8),
+            value: showError
+        )
+        .animation(
+            reduceMotion ? nil : .easeOut(duration: 0.2),
+            value: camera.showShutterFlash
+        )
         .background(CameraTheme.background)
+        .focusedSceneValue(\.cameraActions, focusedCameraActions)
         .task {
             await camera.start()
             syncSelectedDevice()
+        }
+        .onDisappear {
+            camera.cancelTimer()
+            Task { await camera.stop() }
         }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             let newGrid = AppSettings.showGrid
             let newGridType = AppSettings.gridType
             let newTimerDuration = AppSettings.timerDuration
-            let newPath = AppSettings.displayPath()
-
-            let gridChanged = newGrid != showGrid || newGridType != gridType
+            let newVideoResolution = AppSettings.videoResolution
+            let newVideoFrameRate = AppSettings.videoFrameRate
+            let newVideoFormat = AppSettings.videoFormat
+            let videoSettingsChanged = newVideoResolution != videoResolution
+                || newVideoFrameRate != videoFrameRate
+                || newVideoFormat != videoFormat
             showGrid = newGrid
             gridType = newGridType
             timerDuration = newTimerDuration
-            saveDirectoryPath = newPath
-
-            if gridChanged {
-                camera.errorMessage = nil
-                showError = false
+            videoResolution = newVideoResolution
+            videoFrameRate = newVideoFrameRate
+            videoFormat = newVideoFormat
+            if videoSettingsChanged {
+                camera.applyCaptureSettings()
             }
+
         }
         .onChange(of: selectedDeviceID) { _, deviceID in
             guard let deviceID,
@@ -93,6 +116,14 @@ struct ContentView: View {
         }
         .onChange(of: camera.selectedDeviceUniqueID) { _, deviceID in
             selectedDeviceID = deviceID
+        }
+        .onChange(of: selectedMode) { oldMode, newMode in
+            if camera.isRecording || camera.isStartingRecording {
+                selectedMode = oldMode
+                camera.errorMessage = "Stop recording before changing camera modes."
+            } else {
+                AppSettings.selectedMode = newMode
+            }
         }
         .onChange(of: camera.isTimerCountingDown) { _, isCounting in
             showTimerCountdown = isCounting
@@ -107,14 +138,9 @@ struct ContentView: View {
         }
         .onChange(of: camera.errorMessage) { _, error in
             if let error, !error.isEmpty {
-                errorMessage = error
                 showError = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
-                    if self.errorMessage == error {
-                        self.showError = false
-                        self.camera.errorMessage = nil
-                    }
-                }
+            } else {
+                showError = false
             }
         }
     }
@@ -124,25 +150,14 @@ struct ContentView: View {
     private var topBar: some View {
         HStack(spacing: 16) {
             if camera.availableVideoDevices.count > 1 {
-                Menu {
-                    ForEach(camera.availableVideoDevices, id: \.uniqueID) { device in
-                        Button(device.localizedName) {
-                            selectedDeviceID = device.uniqueID
-                        }
-                    }
-                } label: {
-                    Label(currentDeviceName, systemImage: "camera.rotate")
-                        .labelStyle(.titleAndIcon)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(CameraTheme.controlForeground)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(CameraTheme.controlBackground, in: Capsule())
-                        .overlay(Capsule().stroke(CameraTheme.controlStroke, lineWidth: 0.5))
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .accessibilityLabel("Select camera: \(currentDeviceName)")
+                CameraSelectorMenu(
+                    currentDeviceName: currentDeviceName,
+                    devices: camera.availableVideoDevices.map {
+                        CameraSelectionOption(id: $0.uniqueID, name: $0.localizedName)
+                    },
+                    selectDevice: { selectedDeviceID = $0 }
+                )
+                .disabled(!commandAvailability.canSwitchCamera)
             } else {
                 Text(currentDeviceName)
                     .font(.system(size: 13, weight: .semibold))
@@ -153,19 +168,7 @@ struct ContentView: View {
             Spacer()
 
             if selectedMode == .photo {
-                HStack(spacing: 8) {
-                    ControlButton(systemName: isTorchOn ? "bolt.fill" : "bolt.slash.fill", action: {
-                        toggleTorch()
-                    }, isActive: isTorchOn)
-                    .accessibilityLabel(isTorchOn ? "Edge Light on" : "Edge Light off")
-                    .accessibilityHint("Double tap to toggle edge light")
-
-                    ControlButton(systemName: "timer", action: {
-                        cycleTimerDuration()
-                    }, isActive: timerDuration != .off)
-                    .accessibilityLabel("Timer: \(timerDuration.title)")
-                    .accessibilityHint("Double tap to cycle timer duration")
-                }
+                timerControl
             } else if !camera.isRecording {
                 Text(AppSettings.videoResolution.title)
                     .font(.system(size: 12, weight: .semibold))
@@ -181,42 +184,91 @@ struct ContentView: View {
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(CameraTheme.controlForeground)
                     .frame(width: 44, height: 44)
-                    .background(CameraTheme.controlBackground, in: Circle())
-                    .overlay(Circle().stroke(CameraTheme.controlStroke, lineWidth: 0.5))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(CameraControlButtonStyle())
             .accessibilityLabel("Settings")
+            .help("Open Settings")
         }
     }
 
     // MARK: - Controls
 
+    private var timerControl: some View {
+        TimerMenu(selection: $timerDuration)
+            .disabled(!commandAvailability.canChangeMode)
+    }
+
     private var recordingIndicator: some View {
         HStack(spacing: 8) {
-            Circle()
-                .fill(CameraTheme.recordFill)
-                .frame(width: 10, height: 10)
-                .opacity(camera.isRecording ? 1 : 0.5)
-                .animation(
-                    reduceMotion ? nil : .easeInOut(duration: 0.8).repeatForever(autoreverses: true),
-                    value: camera.isRecording
-                )
+            if showTimerCountdown {
+                Image(systemName: "timer")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(CameraTheme.controlForeground)
+            } else {
+                Circle()
+                    .fill(CameraTheme.recordFill)
+                    .frame(width: 10, height: 10)
+                    .opacity(camera.isRecording ? 1 : 0.5)
+                    .animation(
+                        reduceMotion ? nil : .easeInOut(duration: 0.8).repeatForever(autoreverses: true),
+                        value: camera.isRecording
+                    )
+            }
 
-            Text(formattedRecordingDuration)
-                .font(.system(size: 15, weight: .semibold, design: .monospaced))
+            Text(showTimerCountdown ? "\(timerCount)" : formattedRecordingDuration)
+                .font(.system(size: showTimerCountdown ? 36 : 15, weight: .semibold, design: .monospaced))
                 .foregroundStyle(CameraTheme.controlForeground)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(Color.black.opacity(0.5), in: Capsule())
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().stroke(CameraTheme.controlBorder, lineWidth: 1))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Recording: \(formattedRecordingDuration)")
+        .accessibilityLabel(
+            showTimerCountdown
+                ? "Photo timer: \(timerCount) seconds"
+                : "Recording: \(formattedRecordingDuration)"
+        )
+    }
+
+    private var statusSlot: some View {
+        Group {
+            if showTimerCountdown || camera.isRecording {
+                recordingIndicator
+            } else if let message = camera.activity.presentation.message,
+                      let systemImage = camera.activity.presentation.systemImage {
+                activityIndicator(message: message, systemImage: systemImage)
+            } else {
+                Color.clear
+            }
+        }
+        .frame(height: 64)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.updatesFrequently)
+    }
+
+    private func activityIndicator(message: String, systemImage: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: systemImage)
+                .font(.system(size: 15, weight: .semibold))
+            Text(message)
+                .font(.system(size: 15, weight: .semibold))
+        }
+        .foregroundStyle(CameraTheme.controlForeground)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().stroke(CameraTheme.controlBorder, lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(message)
     }
 
     private var bottomControls: some View {
         VStack(spacing: 20) {
-            ModePickerView(selectedMode: $selectedMode, availableModes: camera.availableModes)
+            ModePickerView(selectedMode: modeSelection, availableModes: camera.availableModes)
                 .frame(height: 44)
+                .disabled(!commandAvailability.canChangeMode)
 
             HStack(spacing: 0) {
                 flipCameraButton
@@ -236,7 +288,7 @@ struct ContentView: View {
 
     private var flipCameraButton: some View {
         Button {
-            Task { await camera.flipCamera() }
+            switchCamera()
         } label: {
             Image(systemName: "arrow.triangle.2.circlepath.camera")
                 .font(.system(size: 26, weight: .medium))
@@ -246,40 +298,42 @@ struct ContentView: View {
                         : CameraTheme.controlForeground.opacity(0.25)
                 )
                 .frame(width: CameraTheme.controlButtonSize, height: CameraTheme.controlButtonSize)
-                .background(CameraTheme.controlBackground, in: Circle())
-                .overlay(Circle().stroke(CameraTheme.controlStroke, lineWidth: 0.5))
         }
-        .buttonStyle(.plain)
-        .disabled(camera.availableVideoDevices.count <= 1)
+        .buttonStyle(CameraControlButtonStyle())
+        .disabled(!commandAvailability.canSwitchCamera)
         .accessibilityLabel("Switch camera")
-        .accessibilityHint("Double tap to cycle between available cameras")
+        .accessibilityHint("Uses the next available camera")
+        .help("Switch Camera (Command-Shift-C)")
     }
 
     private var galleryButton: some View {
         Button {
-            revealLastCapture()
+            showLastCapture()
         } label: {
-            Image(systemName: "photo.on.rectangle")
-                .font(.system(size: 24, weight: .medium))
-                .foregroundStyle(CameraTheme.controlForeground)
-                .frame(width: CameraTheme.controlButtonSize, height: CameraTheme.controlButtonSize)
-                .background(CameraTheme.controlBackground, in: Circle())
-                .overlay(Circle().stroke(CameraTheme.controlStroke, lineWidth: 0.5))
+            RecentCaptureThumbnail(url: camera.lastCaptureURL)
         }
-        .buttonStyle(.plain)
-        .disabled(camera.lastCaptureURL == nil)
-        .opacity(camera.lastCaptureURL == nil ? 0.4 : 1.0)
+        .buttonStyle(CameraControlButtonStyle())
+        .disabled(!commandAvailability.canShowLastCapture)
         .accessibilityLabel("Open last capture in Finder")
-        .accessibilityHint("Double tap to reveal the most recent photo or video")
+        .accessibilityHint("Shows the most recent photo or video in Finder")
+        .help("Show Last Capture (Command-Shift-O)")
     }
 
     private var shutterButton: some View {
         Button {
-            Task { await handleShutterTap() }
+            captureOrStop()
         } label: {
             ZStack {
                 Circle()
-                    .strokeBorder(CameraTheme.shutterRing, lineWidth: 3)
+                    .strokeBorder(
+                        commandAvailability.canCapture
+                            ? CameraTheme.shutterRing
+                            : CameraTheme.controlDisabledBorder,
+                        style: StrokeStyle(
+                            lineWidth: 3,
+                            dash: commandAvailability.canCapture ? [] : [6, 4]
+                        )
+                    )
                     .frame(width: CameraTheme.captureButtonSize, height: CameraTheme.captureButtonSize)
 
                 if selectedMode == .photo {
@@ -298,7 +352,13 @@ struct ContentView: View {
             }
         }
         .buttonStyle(.plain)
+        .disabled(!commandAvailability.canCapture)
+        .opacity(commandAvailability.canCapture ? 1 : 0.72)
+        .scaleEffect(isShutterAnimating ? 0.94 : 1.0)
+        .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.7), value: isShutterAnimating)
         .accessibilityLabel(shutterAccessibilityLabel)
+        .accessibilityHint(camera.isTimerCountingDown ? "Cancels the timer" : "")
+        .help(shutterHelp)
     }
 
     // MARK: - Error Handling
@@ -311,26 +371,33 @@ struct ContentView: View {
                 .accessibilityHidden(true)
 
             if camera.isPermissionDenied {
-                Text("Camera Access Required")
+                Text("Camera access required")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(.white)
 
-                Text("Camera needs access to your camera to take photos and videos. Please allow access in System Settings → Privacy & Security → Camera.")
+                Text(camera.errorMessage ?? "Camera access is off. Turn it on in System Settings → Privacy & Security → Camera, then try again.")
                     .font(.system(size: 14))
                     .foregroundStyle(.white.opacity(0.8))
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 360)
 
-                Button("Open System Settings") {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
-                        NSWorkspace.shared.open(url)
+                HStack {
+                    Button("Open System Settings") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera"),
+                           !NSWorkspace.shared.open(url) {
+                            camera.errorMessage = "Camera couldn't open System Settings. Open Privacy & Security → Camera directly."
+                        }
                     }
+                    .buttonStyle(.borderedProminent)
+
+                    Button("Retry") {
+                        Task { await camera.restart() }
+                    }
+                    .buttonStyle(.bordered)
                 }
-                .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .accessibilityLabel("Open System Settings to grant camera access")
             } else {
-                Text("No Camera Available")
+                Text("No camera available")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(.white)
 
@@ -341,7 +408,7 @@ struct ContentView: View {
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: 360)
                 } else {
-                    Text("No camera was found on this Mac. Connect a camera and reopen the app.")
+                    Text("Camera couldn't find a camera. Connect one, then try again.")
                         .font(.system(size: 14))
                         .foregroundStyle(.white.opacity(0.8))
                         .multilineTextAlignment(.center)
@@ -384,18 +451,52 @@ struct ContentView: View {
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .padding(.horizontal, 20)
             .padding(.top, 80)
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: .contain)
 
             Spacer()
         }
         .transition(.move(edge: .top).combined(with: .opacity))
-        .animation(
-            reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8),
-            value: showError
-        )
     }
 
     // MARK: - Actions
+
+    private var focusedCameraActions: FocusedCameraActions {
+        FocusedCameraActions(
+            selectPhotoMode: { selectMode(.photo) },
+            selectVideoMode: { selectMode(.video) },
+            captureOrStop: { captureOrStop() },
+            switchCamera: { switchCamera() },
+            showLastCapture: { showLastCapture() },
+            availability: commandAvailability
+        )
+    }
+
+    private var modeSelection: Binding<CameraMode> {
+        Binding(
+            get: { selectedMode },
+            set: { selectMode($0) }
+        )
+    }
+
+    private func selectMode(_ mode: CameraMode) {
+        guard commandAvailability.canChangeMode else { return }
+        selectedMode = mode
+    }
+
+    private func captureOrStop() {
+        guard commandAvailability.canCapture else { return }
+        Task { await handleShutterTap() }
+    }
+
+    private func switchCamera() {
+        guard commandAvailability.canSwitchCamera else { return }
+        Task { await camera.flipCamera() }
+    }
+
+    private func showLastCapture() {
+        guard commandAvailability.canShowLastCapture else { return }
+        revealLastCapture()
+    }
 
     private func syncSelectedDevice() {
         if let current = camera.selectedDeviceUniqueID {
@@ -406,67 +507,57 @@ struct ContentView: View {
     }
 
     private func handleShutterTap() async {
+        if camera.isTimerCountingDown {
+            camera.cancelTimer()
+            return
+        }
+        await MainActor.run {
+            if !reduceMotion {
+                isShutterAnimating = true
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            if !reduceMotion {
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) {
+                    isShutterAnimating = false
+                }
+            } else {
+                isShutterAnimating = false
+            }
+        }
         switch selectedMode {
         case .photo:
-            if await camera.capturePhoto() == nil, camera.errorMessage == nil {
-                camera.errorMessage = "Could not save photo to \"\(saveDirectoryPath)\". Check that the folder exists and you have write permission."
-            }
+            _ = await camera.capturePhoto()
         case .video:
             if camera.isRecording {
                 await camera.stopRecording()
             } else {
-                let accessStatus = MediaSaveLocation.checkAccess()
-                if accessStatus.hasPermission {
-                    let directory = MediaSaveLocation.currentDirectoryURL()
-                    if let directory {
-                        _ = await camera.startRecording(to: directory)
-                    } else {
-                        camera.errorMessage = "No save location set. Open Settings and choose a folder to save photos and videos."
-                    }
-                } else {
-                    camera.errorMessage = accessStatus.errorMessage
-                }
+                _ = await camera.startRecording()
             }
-        }
-    }
-
-    private func toggleTorch() {
-        guard let device = camera.activeVideoDevice, device.hasTorch else { return }
-        do {
-            try device.lockForConfiguration()
-            device.torchMode = isTorchOn ? .off : .on
-            device.unlockForConfiguration()
-            isTorchOn.toggle()
-        } catch {
-            camera.errorMessage = "Could not toggle flash: \(error.localizedDescription)"
-        }
-    }
-
-    private func cycleTimerDuration() {
-        let durations: [TimerDuration] = [.off, .sec3, .sec5, .sec10]
-        if let index = durations.firstIndex(of: timerDuration) {
-            let nextIndex = (index + 1) % durations.count
-            AppSettings.timerDuration = durations[nextIndex]
-            timerDuration = durations[nextIndex]
-        } else {
-            AppSettings.timerDuration = .off
-            timerDuration = .off
         }
     }
 
     private func revealLastCapture() {
         guard let url = camera.lastCaptureURL else { return }
-        if FileManager.default.fileExists(atPath: url.path) {
+        let access = SaveDirectoryAccess.perform(
+            scope: AppSettings.saveDirectoryAccessScope(for: url)
+        ) {
+            guard FileManager.default.fileExists(atPath: url.path) else { return false }
             NSWorkspace.shared.activateFileViewerSelecting([url])
-        } else {
-            camera.errorMessage = "The last captured file could not be found. It may have been moved or deleted."
+            return true
+        }
+
+        guard !access.value else { return }
+        if access.disposition.canConfirmFileAbsence {
+            camera.errorMessage = "Camera couldn't find the last capture. It may have been moved or deleted."
             camera.lastCaptureURL = nil
+        } else {
+            camera.errorMessage = "Camera couldn't access the last capture. Re-select the save folder in Settings and try again."
         }
     }
 
     private var currentDeviceName: String {
         camera.availableVideoDevices.first(where: { $0.uniqueID == selectedDeviceID })?.localizedName
-            ?? camera.activeVideoDevice?.localizedName
             ?? "Camera"
     }
 
@@ -479,6 +570,15 @@ struct ContentView: View {
         }
     }
 
+    private var shutterHelp: String {
+        switch selectedMode {
+        case .photo:
+            return "Capture Photo (Space)"
+        case .video:
+            return camera.isRecording ? "Stop Recording (Space)" : "Start Recording (Space)"
+        }
+    }
+
     private var formattedRecordingDuration: String {
         let totalSeconds = Int(camera.recordingDuration)
         let minutes = totalSeconds / 60
@@ -487,30 +587,24 @@ struct ContentView: View {
     }
 
     private var isBuiltInCamera: Bool {
-        guard let device = camera.activeVideoDevice else { return false }
+        guard let selectedDeviceUniqueID = camera.selectedDeviceUniqueID,
+              let device = camera.availableVideoDevices.first(where: { $0.uniqueID == selectedDeviceUniqueID })
+        else { return false }
         return device.deviceType == .builtInWideAngleCamera
     }
-}
 
-struct ControlButton: View {
-    let systemName: String
-    let action: () -> Void
-    let isActive: Bool
-    var accessibilityLabel: String?
-    var accessibilityHint: String?
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(isActive ? CameraTheme.selectedMode : CameraTheme.controlForeground)
-                .frame(width: 44, height: 44)
-                .background(CameraTheme.controlBackground, in: Circle())
-                .overlay(Circle().stroke(CameraTheme.controlStroke, lineWidth: 0.5))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(accessibilityLabel ?? systemName)
-        .accessibilityHint(accessibilityHint ?? "")
+    private var commandAvailability: CameraCommandAvailability {
+        CameraCommandAvailability(
+            activity: camera.activity,
+            isRecording: camera.isRecording,
+            cameraCount: camera.availableVideoDevices.count,
+            hasLastCapture: camera.lastCaptureURL != nil,
+            isCapturingPhoto: camera.isCapturingPhoto,
+            isTimerCountingDown: camera.isTimerCountingDown,
+            isSessionOperational: camera.isSessionRunning
+                && !camera.isCameraUnavailable
+                && !camera.isPermissionDenied
+        )
     }
 }
 

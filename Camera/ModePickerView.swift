@@ -3,48 +3,51 @@ import SwiftUI
 struct ModePickerView: View {
     @Binding var selectedMode: CameraMode
     let availableModes: [CameraMode]
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var selectionIndicator
 
     var body: some View {
-        GeometryReader { geometry in
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 0) {
-                        ForEach(availableModes) { mode in
-                            Button {
-                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
-                                    selectedMode = mode
-                                }
-                            } label: {
-                                VStack(spacing: 6) {
-                                    Text(mode.title)
-                                        .font(.system(size: 13, weight: selectedMode == mode ? .semibold : .regular, design: .default))
-                                        .foregroundStyle(selectedMode == mode ? CameraTheme.selectedMode : CameraTheme.unselectedMode)
-                                        .frame(minWidth: 72)
-                                        .frame(height: 24)
-                                }
-                                .frame(height: 44)
-                                .frame(minWidth: 72, maxWidth: .infinity)
-                            }
-                            .buttonStyle(.plain)
-                            .id(mode)
-                            .accessibilityLabel("\(mode.title) mode")
-                            .accessibilityAddTraits(selectedMode == mode ? .isSelected : [])
+        HStack(spacing: 24) {
+            ForEach(availableModes) { mode in
+                Button {
+                    if reduceMotion {
+                        selectedMode = mode
+                    } else {
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            selectedMode = mode
                         }
                     }
-                    .frame(height: 44)
+                } label: {
+                    Text(mode.title.capitalized)
+                        .font(.system(size: 13, weight: selectedMode == mode ? .semibold : .regular))
+                        .foregroundStyle(selectedMode == mode ? CameraTheme.selectedMode : CameraTheme.unselectedMode)
+                        .frame(minWidth: 72, minHeight: 44)
+                        .background {
+                            if selectedMode == mode {
+                                Capsule()
+                                    .fill(.regularMaterial)
+                                    .overlay(Capsule().strokeBorder(CameraTheme.controlBorder, lineWidth: 1))
+                                    .matchedGeometryEffect(id: "mode-selection", in: selectionIndicator)
+                            }
+                        }
+                        .contentShape(Capsule())
                 }
-                .onChange(of: selectedMode) { _, mode in
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
-                        proxy.scrollTo(mode, anchor: .center)
-                    }
-                }
-                .onAppear {
-                    proxy.scrollTo(selectedMode, anchor: .center)
-                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(mode.title.capitalized) mode")
+                .accessibilityAddTraits(selectedMode == mode ? .isSelected : [])
             }
         }
         .frame(height: 44)
+        .padding(.horizontal, 4)
+        .overlay {
+            if !isEnabled {
+                Capsule().stroke(
+                    CameraTheme.controlDisabledBorder,
+                    style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])
+                )
+            }
+        }
     }
 }
 

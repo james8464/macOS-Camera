@@ -1,9 +1,8 @@
-import SwiftUI
+import Foundation
 import Combine
 @preconcurrency import AVFoundation
-import AppKit
 
-enum CameraMode: String, CaseIterable, Identifiable {
+enum CameraMode: String, CaseIterable, Identifiable, Sendable {
     case photo
     case video
 
@@ -28,36 +27,44 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var isTimerCountingDown = false
     @Published var timerCount = 0
     @Published var isCameraUnavailable = false
-    @Published var isSessionInterrupted = false
     @Published var isPermissionDenied = false
-
     @Published var lastCaptureURL: URL?
+    @Published var showShutterFlash = false
+    @Published var isCapturingPhoto = false
+    @Published var isStartingRecording = false
+    @Published private(set) var activity: CameraActivity = .starting
 
     let availableModes: [CameraMode] = CameraMode.allCases
     nonisolated let session = AVCaptureSession()
 
-    private var videoDeviceInput: AVCaptureDeviceInput?
-    private var audioDeviceInput: AVCaptureDeviceInput?
-    private let photoOutput = AVCapturePhotoOutput()
-    private let movieOutput = AVCaptureMovieFileOutput()
-    private let sessionQueue = DispatchQueue(label: "camera.session.queue")
+    nonisolated(unsafe) private var videoDeviceInput: AVCaptureDeviceInput?
+    nonisolated(unsafe) private var audioDeviceInput: AVCaptureDeviceInput?
+    nonisolated(unsafe) private let photoOutput = AVCapturePhotoOutput()
+    nonisolated(unsafe) private let movieOutput = AVCaptureMovieFileOutput()
+    nonisolated private let sessionQueue = DispatchQueue(label: "camera.session.queue")
 
-    private var photoCaptureDelegates: [Int64: InMemoryPhotoCaptureDelegate] = [:]
-    private var photoCaptureDelegateSequenceID: Int64 = 0
+    nonisolated(unsafe) private var photoCaptureDelegates: [Int64: InMemoryPhotoCaptureDelegate] = [:]
+    nonisolated(unsafe) private var photoCaptureDelegateSequenceID: Int64 = 0
     private var recordingTimer: Timer?
     private var recordingStartedAt: Date?
     private var hasAudioAccess = false
     private var hasObserversRegistered = false
     private var timerCancelled = false
     private var isAttemptingRecovery = false
-
-    var activeVideoDevice: AVCaptureDevice? {
-        videoDeviceInput?.device
-    }
+    private var activeSecurityScopedURL: URL?
+    private var shouldApplySettingsAfterCapture = false
+    private var recordingStartGeneration = 0
+    private var recordingFinishContinuations: [CheckedContinuation<Void, Never>] = []
+    private var activityResetTask: Task<Void, Never>?
+    private var lifecycle = CameraLifecycleState()
 
     deinit {
         recordingTimer?.invalidate()
+        activityResetTask?.cancel()
         removeObserversSync()
+        if let url = activeSecurityScopedURL {
+            url.stopAccessingSecurityScopedResource()
+        }
     }
 
     nonisolated private func removeObserversSync() {
@@ -84,29 +91,40 @@ final class CameraManager: NSObject, ObservableObject {
     // MARK: - Session
 
     func start() async {
+        beginSessionStart()
         let cameraGranted = await Self.requestAccess(for: .video)
         guard cameraGranted else {
             isPermissionDenied = true
-            errorMessage = "Camera access is required. Allow Camera to access your camera in System Settings → Privacy & Security → Camera, then reopen the app."
+            errorMessage = "Camera access is off. Turn it on in System Settings → Privacy & Security → Camera, then try again."
             return
         }
 
-        hasAudioAccess = await Self.requestAccess(for: .audio)
-
         registerObservers()
+        let resolution = AppSettings.videoResolution
+        let frameRate = AppSettings.videoFrameRate
+        let format = AppSettings.videoFormat
 
         await withCheckedContinuation { continuation in
             sessionQueue.async {
-                self.configureSession()
-                self.session.startRunning()
+                let configured = self.configureSession(
+                    resolution: resolution,
+                    frameRate: frameRate,
+                    format: format
+                )
+                if configured {
+                    self.session.startRunning()
+                }
                 DispatchQueue.main.async {
                     self.isSessionRunning = self.session.isRunning
                     self.isCameraUnavailable = !self.session.isRunning
                     self.isPermissionDenied = false
                     self.refreshAvailableDevices()
-                    if self.isCameraUnavailable {
-                        self.errorMessage = "No camera was found. Connect a camera to this Mac and try again."
+                    if !configured {
+                        self.isCameraUnavailable = true
+                    } else if self.isCameraUnavailable {
+                        self.errorMessage = "Camera couldn't find a camera. Connect one, then try again."
                     }
+                    self.completeSessionStart(isRunning: self.isSessionRunning)
                     continuation.resume()
                 }
             }
@@ -114,6 +132,8 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     func stop() async {
+        await stopRecording()
+
         await withCheckedContinuation { continuation in
             sessionQueue.async {
                 if self.session.isRunning {
@@ -122,6 +142,7 @@ final class CameraManager: NSObject, ObservableObject {
                 DispatchQueue.main.async {
                     self.isSessionRunning = self.session.isRunning
                     self.isCameraUnavailable = true
+                    self.completeSessionStop()
                     continuation.resume()
                 }
             }
@@ -162,10 +183,23 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     func switchToDevice(_ device: AVCaptureDevice) async {
+        guard !isRecording, !isStartingRecording, !isCapturingPhoto else {
+            errorMessage = "Wait for the current capture to finish before switching cameras."
+            return
+        }
+        guard device.uniqueID != selectedDeviceUniqueID else { return }
+        let switchID = beginDeviceSwitch()
+        let resolution = AppSettings.videoResolution
+        let frameRate = AppSettings.videoFrameRate
+        let format = AppSettings.videoFormat
+
         await withCheckedContinuation { continuation in
             sessionQueue.async {
                 guard self.session.isRunning else {
-                    continuation.resume()
+                    DispatchQueue.main.async {
+                        self.completeDeviceSwitch(switchID, sessionIsRunning: false)
+                        continuation.resume()
+                    }
                     return
                 }
 
@@ -178,37 +212,48 @@ final class CameraManager: NSObject, ObservableObject {
                         self.session.removeInput(currentInput)
                     }
 
-                    var switched = false
+                    var selectedDeviceID: String?
                     if self.session.canAddInput(newInput) {
                         self.session.addInput(newInput)
                         self.videoDeviceInput = newInput
-                        switched = true
+                        selectedDeviceID = device.uniqueID
                     } else if let currentInput = self.videoDeviceInput, self.session.canAddInput(currentInput) {
                         self.session.addInput(currentInput)
-                        switched = true
+                        selectedDeviceID = currentInput.device.uniqueID
                     }
 
-                    guard switched else {
+                    guard let selectedDeviceID else {
                         self.session.commitConfiguration()
                         DispatchQueue.main.async {
-                            self.errorMessage = "Could not connect to \"\(device.localizedName)\". This camera may be in use by another app or unavailable on this Mac."
+                            self.errorMessage = "Camera couldn't connect to “\(device.localizedName)”. Another app may be using it."
                             self.isCameraUnavailable = true
+                            self.completeDeviceSwitch(switchID, sessionIsRunning: self.session.isRunning)
                             continuation.resume()
                         }
                         return
                     }
 
                     self.session.commitConfiguration()
+                    self.publishVideoCapabilities(for: self.videoDeviceInput?.device ?? device)
+                    self.applyCaptureSettingsOnQueue(
+                        resolution: resolution,
+                        frameRate: frameRate,
+                        format: format
+                    )
 
-                    let deviceID = device.uniqueID
                     DispatchQueue.main.async {
-                        self.selectedDeviceUniqueID = deviceID
+                        self.selectedDeviceUniqueID = selectedDeviceID
                         self.isCameraUnavailable = false
+                        if selectedDeviceID != device.uniqueID {
+                            self.errorMessage = "Camera couldn't switch to “\(device.localizedName)”. The previous camera is still active."
+                        }
+                        self.completeDeviceSwitch(switchID, sessionIsRunning: self.session.isRunning)
                         continuation.resume()
                     }
                 } catch {
                     DispatchQueue.main.async {
-                        self.errorMessage = "Could not open \"\(device.localizedName)\": \(error.localizedDescription). Make sure the camera is not being used by another application."
+                        self.errorMessage = "Camera couldn't open “\(device.localizedName)”: \(error.localizedDescription). Check that another app isn't using it."
+                        self.completeDeviceSwitch(switchID, sessionIsRunning: self.session.isRunning)
                         continuation.resume()
                     }
                 }
@@ -228,18 +273,29 @@ final class CameraManager: NSObject, ObservableObject {
     // MARK: - Timer
 
     func startTimer(duration: Int) async -> Bool {
+        guard duration > 0 else {
+            isTimerCountingDown = false
+            timerCount = 0
+            return true
+        }
+
         timerCancelled = false
         isTimerCountingDown = true
 
         for count in (1...duration).reversed() {
             if timerCancelled || Task.isCancelled { break }
             timerCount = count
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            do {
+                try await Task.sleep(for: .seconds(1))
+            } catch {
+                timerCancelled = true
+                break
+            }
         }
 
         isTimerCountingDown = false
         timerCount = 0
-        return !timerCancelled
+        return !timerCancelled && !Task.isCancelled
     }
 
     func cancelTimer() {
@@ -251,9 +307,44 @@ final class CameraManager: NSObject, ObservableObject {
     // MARK: - Photo Capture
 
     func capturePhoto() async -> URL? {
+        guard !isCapturingPhoto else {
+            errorMessage = "Camera is already taking a photo. Wait for it to finish."
+            return nil
+        }
         guard !isCameraUnavailable else {
             errorMessage = "No camera is available. Connect a camera and try again."
             return nil
+        }
+        guard isSessionRunning else {
+            errorMessage = "The camera is still starting. Wait a moment and try again."
+            return nil
+        }
+
+        let accessStatus = MediaSaveLocation.checkAccess()
+        let directory: URL
+        let scopedURL: URL?
+        switch accessStatus {
+        case .granted(let url):
+            directory = url
+            scopedURL = url
+        case .usingDefault(let url):
+            directory = url
+            scopedURL = nil
+        case .accessDenied, .bookmarkInvalid, .defaultUnavailable, .defaultCreationFailed:
+            errorMessage = accessStatus.errorMessage
+            return nil
+        }
+        defer {
+            scopedURL?.stopAccessingSecurityScopedResource()
+        }
+
+        isCapturingPhoto = true
+        defer {
+            isCapturingPhoto = false
+            if shouldApplySettingsAfterCapture {
+                shouldApplySettingsAfterCapture = false
+                applyCaptureSettings()
+            }
         }
 
         let timerDuration = AppSettings.timerDuration
@@ -262,6 +353,7 @@ final class CameraManager: NSObject, ObservableObject {
             guard shouldProceed else { return nil }
         }
 
+        let photoFormat = AppSettings.photoFormat
         let data = await withCheckedContinuation { (continuation: CheckedContinuation<Data?, Never>) in
             sessionQueue.async {
                 guard self.photoOutput.connection(with: .video) != nil else {
@@ -273,35 +365,29 @@ final class CameraManager: NSObject, ObservableObject {
                 }
 
                 let settings: AVCapturePhotoSettings
-                let useHEIC = AppSettings.photoFormat == .heic
-                if useHEIC && self.photoOutput.availablePhotoCodecTypes.contains(.hevc) {
+                if photoFormat == .heic && self.photoOutput.availablePhotoCodecTypes.contains(.hevc) {
                     settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc])
+                } else if self.photoOutput.availablePhotoCodecTypes.contains(.jpeg) {
+                    settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
                 } else {
                     settings = AVCapturePhotoSettings()
-                }
-
-                if #available(macOS 13.0, *) {
-                    // maxPhotoDimensions is already configured on the output
-                } else {
-                    if self.photoOutput.isHighResolutionCaptureEnabled {
-                        settings.isHighResolutionPhotoEnabled = true
-                    }
                 }
 
                 self.photoCaptureDelegateSequenceID += 1
                 let sequenceID = self.photoCaptureDelegateSequenceID
 
                 let delegate = InMemoryPhotoCaptureDelegate { [weak self] result in
-                    guard let self else { return }
-                    self.sessionQueue.async {
-                        self.photoCaptureDelegates.removeValue(forKey: sequenceID)
+                    if let self {
+                        self.sessionQueue.async {
+                            self.photoCaptureDelegates.removeValue(forKey: sequenceID)
+                        }
                     }
                     switch result {
                     case .success(let data):
                         continuation.resume(returning: data)
                     case .failure(let error):
                         DispatchQueue.main.async {
-                            self.errorMessage = "Could not capture photo: \(error.localizedDescription). Check that the camera lens is not obstructed."
+                            self?.errorMessage = "Camera couldn't take the photo: \(error.localizedDescription). Check that the camera is still connected."
                         }
                         continuation.resume(returning: nil)
                     }
@@ -314,19 +400,6 @@ final class CameraManager: NSObject, ObservableObject {
 
         guard let data else { return nil }
 
-        let accessStatus = MediaSaveLocation.checkAccess()
-        guard accessStatus.hasPermission else {
-            errorMessage = accessStatus.errorMessage
-            return nil
-        }
-
-        let directory: URL
-        switch accessStatus {
-        case .granted(let url): directory = url
-        case .usingDefault: directory = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first!
-        case .accessDenied, .bookmarkInvalid: return nil
-        }
-
         let fileExtension = data.starts(with: [0xFF, 0xD8]) ? "jpg" : "heic"
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd_HHmmss"
@@ -334,54 +407,114 @@ final class CameraManager: NSObject, ObservableObject {
         let filename = "IMG_\(formatter.string(from: Date()))_\(nanos).\(fileExtension)"
         let fileURL = directory.appendingPathComponent(filename)
 
+        showShutterFlash = true
+
         do {
             try data.write(to: fileURL, options: .atomic)
             registerCapture(at: fileURL)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+                self?.showShutterFlash = false
+            }
             return fileURL
         } catch {
-            errorMessage = "Could not save photo to \"\(directory.lastPathComponent)\": \(error.localizedDescription). Check that you have write permission for this folder."
+            showShutterFlash = false
+            errorMessage = "Camera couldn't save the photo to “\(directory.lastPathComponent)”: \(error.localizedDescription). Choose another folder in Settings if this keeps happening."
             return nil
         }
     }
 
     // MARK: - Video Recording
 
-    func startRecording(to directoryURL: URL) async -> Bool {
+    func startRecording() async -> Bool {
+        guard !isRecording, !isStartingRecording else {
+            errorMessage = "A recording is already in progress."
+            return false
+        }
         guard !isCameraUnavailable else {
             errorMessage = "No camera is available. Connect a camera and try again."
             return false
         }
+        guard isSessionRunning else {
+            errorMessage = "The camera is still starting. Wait a moment and try again."
+            return false
+        }
+
+        recordingStartGeneration += 1
+        let startGeneration = recordingStartGeneration
+        isStartingRecording = true
+        setActivity(.startingRecording)
+
+        hasAudioAccess = await Self.requestAccess(for: .audio)
+        guard startGeneration == recordingStartGeneration else {
+            isStartingRecording = false
+            returnToReadyActivity()
+            return false
+        }
+        guard hasAudioAccess else {
+            isStartingRecording = false
+            returnToReadyActivity()
+            errorMessage = "Microphone access is off. Turn it on in System Settings → Privacy & Security → Microphone, then try again."
+            return false
+        }
 
         let accessStatus = MediaSaveLocation.checkAccess()
-        guard accessStatus.hasPermission else {
+        let targetDirectory: URL
+        switch accessStatus {
+        case .granted(let url):
+            targetDirectory = url
+            activeSecurityScopedURL = url
+        case .usingDefault(let url):
+            targetDirectory = url
+        case .accessDenied, .bookmarkInvalid, .defaultUnavailable, .defaultCreationFailed:
+            isStartingRecording = false
+            returnToReadyActivity()
             errorMessage = accessStatus.errorMessage
             return false
         }
 
-        let targetDirectory: URL
-        switch accessStatus {
-        case .granted(let url): targetDirectory = url
-        case .usingDefault: targetDirectory = directoryURL
-        case .accessDenied, .bookmarkInvalid: return false
+        guard await ensureAudioInputConfigured() else {
+            isStartingRecording = false
+            returnToReadyActivity()
+            releaseActiveSecurityScope()
+            return false
         }
-
-        guard hasAudioAccess else {
-            errorMessage = "Microphone access is required for video recording. Allow Camera to access your microphone in System Settings → Privacy & Security → Microphone."
+        guard startGeneration == recordingStartGeneration else {
+            isStartingRecording = false
+            returnToReadyActivity()
+            releaseActiveSecurityScope()
             return false
         }
 
-        await ensureAudioInputConfigured()
-
+        let format = AppSettings.videoFormat
         return await withCheckedContinuation { continuation in
             sessionQueue.async {
+                let shouldStart = DispatchQueue.main.sync {
+                    startGeneration == self.recordingStartGeneration && self.isStartingRecording
+                }
+                guard shouldStart else {
+                    DispatchQueue.main.async {
+                        self.releaseActiveSecurityScope()
+                        continuation.resume(returning: false)
+                    }
+                    return
+                }
+
                 guard !self.movieOutput.isRecording else {
-                    continuation.resume(returning: true)
+                    DispatchQueue.main.async {
+                        self.isStartingRecording = false
+                        self.returnToReadyActivity()
+                        self.releaseActiveSecurityScope()
+                        continuation.resume(returning: false)
+                    }
                     return
                 }
 
                 guard self.movieOutput.connection(with: .video)?.isEnabled == true else {
                     DispatchQueue.main.async {
-                        self.errorMessage = "The camera is not ready to record video. Try switching cameras or restarting the app."
+                        self.isStartingRecording = false
+                        self.returnToReadyActivity()
+                        self.releaseActiveSecurityScope()
+                        self.errorMessage = "The camera isn't ready to record. Switch cameras or restart Camera."
                         continuation.resume(returning: false)
                     }
                     return
@@ -389,14 +522,15 @@ final class CameraManager: NSObject, ObservableObject {
 
                 if let connection = self.movieOutput.connection(with: .video) {
                     self.movieOutput.setOutputSettings(
-                        [AVVideoCodecKey: AppSettings.videoFormat.codecType.rawValue],
+                        [AVVideoCodecKey: format.codecType.rawValue],
                         for: connection
                     )
                 }
 
                 let formatter = DateFormatter()
                 formatter.dateFormat = "yyyyMMdd_HHmmss"
-                let filename = "VID_\(formatter.string(from: Date())).mov"
+                let fraction = Int(Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 1) * 1_000_000)
+                let filename = "VID_\(formatter.string(from: Date()))_\(String(format: "%06d", fraction)).mov"
                 let fileURL = targetDirectory.appendingPathComponent(filename)
 
                 self.movieOutput.startRecording(to: fileURL, recordingDelegate: self)
@@ -406,63 +540,189 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     func stopRecording() async {
+        recordingStartGeneration += 1
+        isStartingRecording = false
+        let shouldAwaitDelegate = isRecording
+        if !shouldAwaitDelegate {
+            returnToReadyActivity()
+        }
+
         await withCheckedContinuation { continuation in
+            recordingFinishContinuations.append(continuation)
             sessionQueue.async {
                 if self.movieOutput.isRecording {
                     self.movieOutput.stopRecording()
+                } else if !shouldAwaitDelegate {
+                    DispatchQueue.main.async {
+                        self.isStartingRecording = false
+                        self.returnToReadyActivity()
+                        self.releaseActiveSecurityScope()
+                        self.resumeRecordingFinishContinuations()
+                    }
                 }
-                continuation.resume()
             }
         }
     }
 
     func registerCapture(at url: URL) {
         lastCaptureURL = url
+        showSavedStatus(folderName: url.deletingLastPathComponent().lastPathComponent)
+    }
+
+    private func setActivity(_ activity: CameraActivity) {
+        activityResetTask?.cancel()
+        activityResetTask = nil
+        self.activity = activity
+    }
+
+    private func beginSessionStart() {
+        lifecycle.sessionDidStop()
+        setActivity(lifecycle.activity)
+    }
+
+    private func completeSessionStart(isRunning: Bool) {
+        lifecycle.sessionDidStart(isRunning: isRunning)
+        setActivity(lifecycle.activity)
+    }
+
+    private func completeSessionStop() {
+        lifecycle.sessionDidStop()
+        setActivity(lifecycle.activity)
+    }
+
+    private func beginDeviceSwitch() -> Int {
+        let switchID = lifecycle.beginDeviceSwitch()
+        setActivity(lifecycle.activity)
+        return switchID
+    }
+
+    private func completeDeviceSwitch(_ switchID: Int, sessionIsRunning: Bool) {
+        lifecycle.completeDeviceSwitch(switchID, sessionIsRunning: sessionIsRunning)
+        setActivity(lifecycle.activity)
+    }
+
+    private func returnToReadyActivity() {
+        setActivity(isSessionRunning ? .ready : .starting)
+    }
+
+    private func showSavedStatus(folderName: String) {
+        setActivity(.saving(folderName: folderName))
+        activityResetTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(1.5))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            self?.returnToReadyActivity()
+        }
+    }
+
+    private func releaseActiveSecurityScope() {
+        activeSecurityScopedURL?.stopAccessingSecurityScopedResource()
+        activeSecurityScopedURL = nil
+    }
+
+    private func resumeRecordingFinishContinuations() {
+        let continuations = recordingFinishContinuations
+        recordingFinishContinuations.removeAll()
+        continuations.forEach { $0.resume() }
     }
 
     // MARK: - Configuration
 
-    func configureVideoResolution(_ resolution: VideoResolution) {
-        sessionQueue.async {
-            let preset: AVCaptureSession.Preset
-            switch resolution {
-            case .p720: preset = .hd1280x720
-            case .p1080: preset = .hd1920x1080
-            case .p2160: preset = .hd4K3840x2160
-            }
-
-            guard self.session.canSetSessionPreset(preset) else { return }
-            self.session.beginConfiguration()
-            self.session.sessionPreset = preset
-            self.session.commitConfiguration()
+    func applyCaptureSettings() {
+        if isCapturingPhoto {
+            shouldApplySettingsAfterCapture = true
+            return
         }
-    }
-
-    func configureVideoFrameRate(_ frameRate: VideoFrameRate) {
+        let resolution = AppSettings.videoResolution
+        let frameRate = AppSettings.videoFrameRate
+        let format = AppSettings.videoFormat
         sessionQueue.async {
-            guard let device = self.videoDeviceInput?.device else { return }
-            do {
-                try device.lockForConfiguration()
-                let duration = CMTime(value: 1, timescale: CMTimeScale(frameRate.rawValue))
-                device.activeVideoMinFrameDuration = duration
-                device.activeVideoMaxFrameDuration = duration
-                device.unlockForConfiguration()
-            } catch {
-                DispatchQueue.main.async {
-                    self.errorMessage = "Could not set frame rate to \(frameRate.rawValue) fps: \(error.localizedDescription)"
-                }
-            }
-        }
-    }
-
-    func configureVideoFormat(_ format: VideoFormat) {
-        sessionQueue.async {
-            guard let connection = self.movieOutput.connection(with: .video) else { return }
-            self.movieOutput.setOutputSettings(
-                [AVVideoCodecKey: format.codecType.rawValue],
-                for: connection
+            self.applyCaptureSettingsOnQueue(
+                resolution: resolution,
+                frameRate: frameRate,
+                format: format
             )
         }
+    }
+
+    nonisolated private func publishVideoCapabilities(for device: AVCaptureDevice) {
+        let supportedResolutions = Set(VideoResolution.allCases.filter { session.canSetSessionPreset($0.preset) })
+        let frameRates = Set(VideoFrameRate.allCases.filter { frameRate in
+            device.activeFormat.videoSupportedFrameRateRanges.contains {
+                $0.minFrameRate <= Double(frameRate.rawValue)
+                    && Double(frameRate.rawValue) <= $0.maxFrameRate
+            }
+        })
+        let supportedFrameRates = Dictionary(
+            uniqueKeysWithValues: supportedResolutions.map { ($0, frameRates) }
+        )
+
+        let capabilities = VideoCaptureCapabilities(
+            cameraName: device.localizedName,
+            supportedResolutions: supportedResolutions,
+            supportedFrameRates: supportedFrameRates
+        )
+        DispatchQueue.main.async {
+            CameraCapabilitiesStore.shared.update(video: capabilities)
+        }
+    }
+
+    nonisolated private func applyCaptureSettingsOnQueue(
+        resolution: VideoResolution,
+        frameRate: VideoFrameRate,
+        format: VideoFormat
+    ) {
+        guard !movieOutput.isRecording else {
+            DispatchQueue.main.async {
+                self.errorMessage = "Video setting changes will apply after the current recording stops."
+            }
+            return
+        }
+
+        guard session.canSetSessionPreset(resolution.preset) else {
+            DispatchQueue.main.async {
+                self.errorMessage = "\(resolution.title) is not supported by the active camera. Choose a lower resolution in Settings."
+            }
+            return
+        }
+
+        session.beginConfiguration()
+        session.sessionPreset = resolution.preset
+        session.commitConfiguration()
+
+        guard let device = videoDeviceInput?.device else { return }
+        let requestedFPS = Double(frameRate.rawValue)
+        guard device.activeFormat.videoSupportedFrameRateRanges.contains(where: {
+            $0.minFrameRate <= requestedFPS && requestedFPS <= $0.maxFrameRate
+        }) else {
+            DispatchQueue.main.async {
+                self.errorMessage = "\(frameRate.title) is not supported at \(resolution.title) by “\(device.localizedName)”. Choose another frame rate."
+            }
+            return
+        }
+
+        do {
+            try device.lockForConfiguration()
+            defer { device.unlockForConfiguration() }
+            let duration = CMTime(value: 1, timescale: CMTimeScale(frameRate.rawValue))
+            device.activeVideoMinFrameDuration = duration
+            device.activeVideoMaxFrameDuration = duration
+        } catch {
+            DispatchQueue.main.async {
+                self.errorMessage = "Camera couldn't set \(frameRate.rawValue) fps: \(error.localizedDescription)"
+            }
+            return
+        }
+
+        guard let connection = movieOutput.connection(with: .video) else { return }
+        movieOutput.setOutputSettings(
+            [AVVideoCodecKey: format.codecType.rawValue],
+            for: connection
+        )
+        publishVideoCapabilities(for: device)
     }
 
     // MARK: - Notifications
@@ -503,19 +763,13 @@ final class CameraManager: NSObject, ObservableObject {
         )
     }
 
-    private func removeObservers() {
-        guard hasObserversRegistered else { return }
-        hasObserversRegistered = false
-        NotificationCenter.default.removeObserver(self)
-    }
-
     @objc private func deviceWasDisconnected(_ notification: Notification) {
         guard let device = notification.object as? AVCaptureDevice else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.refreshAvailableDevices()
             if device.uniqueID == self.selectedDeviceUniqueID {
-                self.errorMessage = "\"\(device.localizedName)\" was disconnected. Switching to another camera if available."
+                self.errorMessage = "“\(device.localizedName)” was disconnected. Trying another camera, if one is available."
                 self.isCameraUnavailable = self.availableVideoDevices.isEmpty
                 if self.isRecording {
                     Task { await self.stopRecording() }
@@ -543,7 +797,7 @@ final class CameraManager: NSObject, ObservableObject {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.isCameraUnavailable = true
-            self.errorMessage = "A camera error occurred: \(error.localizedDescription). The app will try to reconnect automatically."
+            self.errorMessage = "The camera stopped working: \(error.localizedDescription). Camera will try to reconnect."
 
             guard !self.isAttemptingRecovery else { return }
             self.isAttemptingRecovery = true
@@ -559,21 +813,28 @@ final class CameraManager: NSObject, ObservableObject {
 
     @objc private func sessionWasInterrupted(_ notification: Notification) {
         DispatchQueue.main.async { [weak self] in
-            self?.isSessionInterrupted = true
-            self?.errorMessage = "Camera session was interrupted. The app will try to reconnect when the interruption ends."
+            self?.isCameraUnavailable = true
+            self?.errorMessage = "The camera was interrupted. It will reconnect when it becomes available."
         }
     }
 
     @objc private func sessionInterruptionEnded(_ notification: Notification) {
         DispatchQueue.main.async { [weak self] in
-            self?.isSessionInterrupted = false
-            self?.errorMessage = nil
+            guard let self else { return }
+            self.isCameraUnavailable = self.availableVideoDevices.isEmpty
+            if !self.isCameraUnavailable {
+                self.errorMessage = nil
+            }
         }
     }
 
     // MARK: - Private
 
-    private func configureSession() {
+    nonisolated private func configureSession(
+        resolution: VideoResolution,
+        frameRate: VideoFrameRate,
+        format: VideoFormat
+    ) -> Bool {
         session.beginConfiguration()
         session.sessionPreset = .high
 
@@ -596,28 +857,31 @@ final class CameraManager: NSObject, ObservableObject {
             position: .unspecified
         )
 
-        let preferredDevice = discovery.devices.first(where: { $0.deviceType == .builtInWideAngleCamera && $0.position == .front })
+        let preferredDevice = AVCaptureDevice.systemPreferredCamera.flatMap { preferred in
+            discovery.devices.first { $0.uniqueID == preferred.uniqueID }
+        }
+            ?? discovery.devices.first(where: { $0.deviceType == .builtInWideAngleCamera && $0.position == .front })
             ?? discovery.devices.first(where: { $0.deviceType == .builtInWideAngleCamera })
             ?? discovery.devices.first
 
         guard let videoDevice = preferredDevice else {
             DispatchQueue.main.async {
-                self.errorMessage = "No camera was found on this Mac. Connect a camera and restart the app."
+                self.errorMessage = "Camera couldn't find a camera. Connect one, then try again."
                 self.isCameraUnavailable = true
             }
             session.commitConfiguration()
-            return
+            return false
         }
 
         do {
             let videoInput = try AVCaptureDeviceInput(device: videoDevice)
             guard session.canAddInput(videoInput) else {
                 DispatchQueue.main.async {
-                    self.errorMessage = "Could not connect to the camera. It may be in use by another application."
+                    self.errorMessage = "Camera couldn't connect. Another app may be using the camera."
                     self.isCameraUnavailable = true
                 }
                 session.commitConfiguration()
-                return
+                return false
             }
             session.addInput(videoInput)
             videoDeviceInput = videoInput
@@ -627,52 +891,60 @@ final class CameraManager: NSObject, ObservableObject {
             }
         } catch {
             DispatchQueue.main.async {
-                self.errorMessage = "Could not open the camera: \(error.localizedDescription). Make sure no other app is using it."
+                self.errorMessage = "The camera couldn't be opened: \(error.localizedDescription). Check that another app isn't using it."
                 self.isCameraUnavailable = true
             }
             session.commitConfiguration()
-            return
+            return false
         }
 
         if session.canAddOutput(photoOutput) {
             session.addOutput(photoOutput)
-            if #available(macOS 13.0, *) {
-                let supportedDimensions = videoDevice.activeFormat.supportedMaxPhotoDimensions
-                if let largest = supportedDimensions.max(by: { $0.width * $0.height < $1.width * $1.height }) {
-                    photoOutput.maxPhotoDimensions = largest
-                }
-            } else {
-                photoOutput.isHighResolutionCaptureEnabled = true
+            let supportedDimensions = videoDevice.activeFormat.supportedMaxPhotoDimensions
+            if let largest = supportedDimensions.max(by: { $0.width * $0.height < $1.width * $1.height }) {
+                photoOutput.maxPhotoDimensions = largest
+            }
+        } else {
+            DispatchQueue.main.async {
+                self.errorMessage = "This camera does not support photo capture."
             }
         }
 
         if session.canAddOutput(movieOutput) {
             session.addOutput(movieOutput)
+        } else {
+            DispatchQueue.main.async {
+                self.errorMessage = "This camera does not support video recording."
+            }
         }
 
         session.commitConfiguration()
 
-        applyCurrentSettings()
+        publishVideoCapabilities(for: videoDevice)
+
+        applyCaptureSettingsOnQueue(
+            resolution: resolution,
+            frameRate: frameRate,
+            format: format
+        )
+        return true
     }
 
-    private func applyCurrentSettings() {
-        sessionQueue.async {
-            self.configureVideoResolution(AppSettings.videoResolution)
-            self.configureVideoFrameRate(AppSettings.videoFrameRate)
-        }
-    }
+    private func ensureAudioInputConfigured() async -> Bool {
+        guard hasAudioAccess else { return false }
+        if audioDeviceInput != nil { return true }
 
-    private func ensureAudioInputConfigured() async {
-        guard hasAudioAccess, audioDeviceInput == nil else { return }
-
-        await withCheckedContinuation { continuation in
+        return await withCheckedContinuation { continuation in
             sessionQueue.async { [weak self] in
                 guard let self else {
-                    continuation.resume()
+                    continuation.resume(returning: false)
                     return
                 }
                 guard let audioDevice = AVCaptureDevice.default(for: .audio) else {
-                    continuation.resume()
+                    DispatchQueue.main.async {
+                        self.errorMessage = "Camera couldn't find a microphone. Connect one, then try recording again."
+                        continuation.resume(returning: false)
+                    }
                     return
                 }
 
@@ -681,17 +953,21 @@ final class CameraManager: NSObject, ObservableObject {
                     self.session.beginConfiguration()
                     if self.session.canAddInput(audioInput) {
                         self.session.addInput(audioInput)
+                        self.audioDeviceInput = audioInput
+                        self.session.commitConfiguration()
+                        continuation.resume(returning: true)
+                    } else {
+                        self.session.commitConfiguration()
                         DispatchQueue.main.async {
-                            self.audioDeviceInput = audioInput
+                            self.errorMessage = "Camera couldn't connect to the microphone. Another app may be using it."
+                            continuation.resume(returning: false)
                         }
                     }
-                    self.session.commitConfiguration()
-                    continuation.resume()
                 } catch {
                     DispatchQueue.main.async {
-                        self.errorMessage = "Could not enable the microphone: \(error.localizedDescription). Video will be recorded without sound."
+                        self.errorMessage = "Camera couldn't use the microphone: \(error.localizedDescription)."
+                        continuation.resume(returning: false)
                     }
-                    continuation.resume()
                 }
             }
         }
@@ -700,8 +976,8 @@ final class CameraManager: NSObject, ObservableObject {
     private func startRecordingTimer() {
         recordingTimer?.invalidate()
         recordingTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            guard let self, let started = self.recordingStartedAt else { return }
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
+                guard let self, let started = self.recordingStartedAt else { return }
                 self.recordingDuration = Date().timeIntervalSince(started)
             }
         }
@@ -724,7 +1000,9 @@ extension CameraManager: AVCaptureFileOutputRecordingDelegate {
         from connections: [AVCaptureConnection]
     ) {
         Task { @MainActor in
+            isStartingRecording = false
             isRecording = true
+            setActivity(.recording)
             recordingStartedAt = Date()
             startRecordingTimer()
         }
@@ -737,6 +1015,7 @@ extension CameraManager: AVCaptureFileOutputRecordingDelegate {
         error: Error?
     ) {
         Task { @MainActor in
+            isStartingRecording = false
             isRecording = false
             stopRecordingTimer()
 
@@ -744,20 +1023,30 @@ extension CameraManager: AVCaptureFileOutputRecordingDelegate {
                 let nsError = error as NSError
                 if nsError.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool == true {
                     registerCapture(at: outputFileURL)
+                    releaseActiveSecurityScope()
+                    applyCaptureSettings()
+                    resumeRecordingFinishContinuations()
                     return
                 }
-                errorMessage = "Recording failed: \(error.localizedDescription). The file may be corrupted or the save location may be unavailable."
+                errorMessage = "Camera couldn't save the recording: \(error.localizedDescription). Check the save folder, or choose H.264 in Settings if this camera doesn't support HEVC."
+                returnToReadyActivity()
+                releaseActiveSecurityScope()
+                applyCaptureSettings()
+                resumeRecordingFinishContinuations()
                 return
             }
 
             registerCapture(at: outputFileURL)
+            releaseActiveSecurityScope()
+            applyCaptureSettings()
+            resumeRecordingFinishContinuations()
         }
     }
 }
 
 // MARK: - Photo Delegate
 
-private final class InMemoryPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate, @unchecked Sendable {
+private nonisolated final class InMemoryPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate, @unchecked Sendable {
     private let completion: @Sendable (Result<Data, Error>) -> Void
     private let hasResumed = NSLock()
     private var didResume = false
@@ -789,7 +1078,7 @@ private final class InMemoryPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptur
             resumeOnce(.failure(NSError(
                 domain: "CameraManager",
                 code: -1,
-                userInfo: [NSLocalizedDescriptionKey: "Could not process the captured photo."]
+                userInfo: [NSLocalizedDescriptionKey: "Camera couldn't process the photo."]
             )))
             return
         }
@@ -809,16 +1098,17 @@ private final class InMemoryPhotoCaptureDelegate: NSObject, AVCapturePhotoCaptur
 // MARK: - Save Location
 
 enum MediaSaveLocation {
-    static func currentDirectoryURL() -> URL? {
-        if let bookmarked = AppSettings.resolveBookmark() {
-            return bookmarked
-        }
-        return FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
-    }
-
     static func checkAccess() -> FileAccessStatus {
         guard let bookmarkData = UserDefaults.standard.data(forKey: "saveDirectoryBookmark") else {
-            return .usingDefault
+            guard let url = AppSettings.defaultPicturesDirectory() else {
+                return .defaultUnavailable
+            }
+            do {
+                try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+                return .usingDefault(url)
+            } catch {
+                return .defaultCreationFailed(error.localizedDescription)
+            }
         }
 
         var isStale = false
@@ -847,23 +1137,22 @@ enum MediaSaveLocation {
 
 enum FileAccessStatus {
     case granted(URL)
-    case usingDefault
+    case usingDefault(URL)
     case accessDenied(URL)
     case bookmarkInvalid
-
-    var hasPermission: Bool {
-        switch self {
-        case .granted, .usingDefault: return true
-        case .accessDenied, .bookmarkInvalid: return false
-        }
-    }
+    case defaultUnavailable
+    case defaultCreationFailed(String)
 
     var errorMessage: String? {
         switch self {
         case .accessDenied(let url):
-            return "Camera no longer has permission to access \"\(url.lastPathComponent)\". Open Settings and re-select the folder to restore access."
+            return "Camera can't access “\(url.lastPathComponent)” anymore. Open Settings and choose the folder again."
         case .bookmarkInvalid:
-            return "The saved folder location is no longer valid. Open Settings and choose a new save location."
+            return "Camera can't find the saved folder. Open Settings and choose another one."
+        case .defaultUnavailable:
+            return "Camera can't find the Pictures folder. Open Settings and choose where to save captures."
+        case .defaultCreationFailed(let reason):
+            return "Camera couldn't prepare the Pictures folder: \(reason). Open Settings and choose another folder."
         case .granted, .usingDefault:
             return nil
         }

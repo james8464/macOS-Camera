@@ -12,6 +12,7 @@ struct CameraApp: App {
         .defaultSize(width: 960, height: 680)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CameraCommands()
         }
 
         Settings {

@@ -76,6 +76,7 @@ final class CameraPresentationStateTests: XCTestCase {
     func testTimerMenuTitlesAreExplicit() {
         XCTAssertEqual(TimerDuration.off.menuTitle, "Off")
         XCTAssertEqual(TimerDuration.sec3.menuTitle, "3 seconds")
+        XCTAssertEqual(TimerDuration.sec5.menuTitle, "5 seconds")
         XCTAssertEqual(TimerDuration.sec10.menuTitle, "10 seconds")
     }
 }

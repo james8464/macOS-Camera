@@ -161,14 +161,14 @@ struct ContentView: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(CameraTheme.controlForeground)
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(CameraTheme.controlBackground, in: Capsule())
-                        .overlay(Capsule().stroke(CameraTheme.controlStroke, lineWidth: 0.5))
+                        .frame(minHeight: 44)
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
+                .buttonStyle(CameraControlButtonStyle(shape: .capsule))
                 .fixedSize()
                 .disabled(!commandAvailability.canSwitchCamera || camera.isCapturingPhoto || camera.isTimerCountingDown)
                 .accessibilityLabel("Select camera: \(currentDeviceName)")
+                .help("Select camera")
             } else {
                 Text(currentDeviceName)
                     .font(.system(size: 13, weight: .semibold))
@@ -195,37 +195,17 @@ struct ContentView: View {
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(CameraTheme.controlForeground)
                     .frame(width: 44, height: 44)
-                    .background(CameraTheme.controlBackground, in: Circle())
-                    .overlay(Circle().stroke(CameraTheme.controlStroke, lineWidth: 0.5))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(CameraControlButtonStyle())
             .accessibilityLabel("Settings")
+            .help("Open Settings")
         }
     }
 
     // MARK: - Controls
 
     private var timerControl: some View {
-        Button {
-            cycleTimerDuration()
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "timer")
-                    .font(.system(size: 17, weight: .semibold))
-
-                Text(timerDuration.title)
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-            }
-            .foregroundStyle(timerDuration == .off ? CameraTheme.controlForeground : CameraTheme.selectedMode)
-            .frame(minWidth: 64, minHeight: 44)
-            .padding(.horizontal, 8)
-            .background(CameraTheme.controlBackground, in: Capsule())
-            .overlay(Capsule().stroke(CameraTheme.controlStroke, lineWidth: 0.5))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Timer: \(timerDuration.title)")
-        .accessibilityHint("Cycles through the available timer durations")
+        TimerMenu(selection: $timerDuration)
     }
 
     private var recordingIndicator: some View {
@@ -324,31 +304,25 @@ struct ContentView: View {
                         : CameraTheme.controlForeground.opacity(0.25)
                 )
                 .frame(width: CameraTheme.controlButtonSize, height: CameraTheme.controlButtonSize)
-                .background(CameraTheme.controlBackground, in: Circle())
-                .overlay(Circle().stroke(CameraTheme.controlStroke, lineWidth: 0.5))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CameraControlButtonStyle())
         .disabled(!commandAvailability.canSwitchCamera || camera.isCapturingPhoto || camera.isTimerCountingDown)
         .accessibilityLabel("Switch camera")
         .accessibilityHint("Uses the next available camera")
+        .help("Switch camera")
     }
 
     private var galleryButton: some View {
         Button {
             revealLastCapture()
         } label: {
-            Image(systemName: "photo.on.rectangle")
-                .font(.system(size: 24, weight: .medium))
-                .foregroundStyle(CameraTheme.controlForeground)
-                .frame(width: CameraTheme.controlButtonSize, height: CameraTheme.controlButtonSize)
-                .background(CameraTheme.controlBackground, in: Circle())
-                .overlay(Circle().stroke(CameraTheme.controlStroke, lineWidth: 0.5))
+            RecentCaptureThumbnail(url: camera.lastCaptureURL)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CameraControlButtonStyle())
         .disabled(!commandAvailability.canShowLastCapture)
-        .opacity(commandAvailability.canShowLastCapture ? 1.0 : 0.4)
         .accessibilityLabel("Open last capture in Finder")
         .accessibilityHint("Shows the most recent photo or video in Finder")
+        .help("Show the most recent capture in Finder")
     }
 
     private var shutterButton: some View {
@@ -520,18 +494,6 @@ struct ContentView: View {
             } else {
                 _ = await camera.startRecording()
             }
-        }
-    }
-
-    private func cycleTimerDuration() {
-        let durations: [TimerDuration] = [.off, .sec3, .sec5, .sec10]
-        if let index = durations.firstIndex(of: timerDuration) {
-            let nextIndex = (index + 1) % durations.count
-            AppSettings.timerDuration = durations[nextIndex]
-            timerDuration = durations[nextIndex]
-        } else {
-            AppSettings.timerDuration = .off
-            timerDuration = .off
         }
     }
 

@@ -17,6 +17,10 @@ enum CameraTheme {
     static let controlForeground = Color.white
     static let controlBackground = Color.white.opacity(0.08)
     static let controlStroke = Color.white.opacity(0.25)
+    static let controlBorder = Color.primary.opacity(0.28)
+    static let controlFocusBorder = Color.accentColor.opacity(0.9)
+    static let controlHoverFill = Color.primary.opacity(0.1)
+    static let controlShadow = Color.black.opacity(0.4)
     static let selectedMode = Color(red: 1.0, green: 0.84, blue: 0.0)
     static let unselectedMode = Color.white.opacity(0.55)
 

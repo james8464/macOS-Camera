@@ -56,6 +56,7 @@ final class CameraManager: NSObject, ObservableObject {
     private var recordingStartGeneration = 0
     private var recordingFinishContinuations: [CheckedContinuation<Void, Never>] = []
     private var activityResetTask: Task<Void, Never>?
+    private var lifecycle = CameraLifecycleState()
 
     deinit {
         recordingTimer?.invalidate()
@@ -90,7 +91,7 @@ final class CameraManager: NSObject, ObservableObject {
     // MARK: - Session
 
     func start() async {
-        setActivity(.starting)
+        beginSessionStart()
         let cameraGranted = await Self.requestAccess(for: .video)
         guard cameraGranted else {
             isPermissionDenied = true
@@ -123,9 +124,7 @@ final class CameraManager: NSObject, ObservableObject {
                     } else if self.isCameraUnavailable {
                         self.errorMessage = "Camera couldn't find a camera. Connect one, then try again."
                     }
-                    if self.isSessionRunning {
-                        self.setActivity(.ready)
-                    }
+                    self.completeSessionStart(isRunning: self.isSessionRunning)
                     continuation.resume()
                 }
             }
@@ -143,6 +142,7 @@ final class CameraManager: NSObject, ObservableObject {
                 DispatchQueue.main.async {
                     self.isSessionRunning = self.session.isRunning
                     self.isCameraUnavailable = true
+                    self.completeSessionStop()
                     continuation.resume()
                 }
             }
@@ -188,7 +188,7 @@ final class CameraManager: NSObject, ObservableObject {
             return
         }
         guard device.uniqueID != selectedDeviceUniqueID else { return }
-        setActivity(.switching)
+        let switchID = beginDeviceSwitch()
         let resolution = AppSettings.videoResolution
         let frameRate = AppSettings.videoFrameRate
         let format = AppSettings.videoFormat
@@ -197,7 +197,7 @@ final class CameraManager: NSObject, ObservableObject {
             sessionQueue.async {
                 guard self.session.isRunning else {
                     DispatchQueue.main.async {
-                        self.setActivity(.starting)
+                        self.completeDeviceSwitch(switchID, sessionIsRunning: false)
                         continuation.resume()
                     }
                     return
@@ -227,7 +227,7 @@ final class CameraManager: NSObject, ObservableObject {
                         DispatchQueue.main.async {
                             self.errorMessage = "Camera couldn't connect to “\(device.localizedName)”. Another app may be using it."
                             self.isCameraUnavailable = true
-                            self.setActivity(.ready)
+                            self.completeDeviceSwitch(switchID, sessionIsRunning: self.session.isRunning)
                             continuation.resume()
                         }
                         return
@@ -247,13 +247,13 @@ final class CameraManager: NSObject, ObservableObject {
                         if selectedDeviceID != device.uniqueID {
                             self.errorMessage = "Camera couldn't switch to “\(device.localizedName)”. The previous camera is still active."
                         }
-                        self.setActivity(.ready)
+                        self.completeDeviceSwitch(switchID, sessionIsRunning: self.session.isRunning)
                         continuation.resume()
                     }
                 } catch {
                     DispatchQueue.main.async {
                         self.errorMessage = "Camera couldn't open “\(device.localizedName)”: \(error.localizedDescription). Check that another app isn't using it."
-                        self.setActivity(.ready)
+                        self.completeDeviceSwitch(switchID, sessionIsRunning: self.session.isRunning)
                         continuation.resume()
                     }
                 }
@@ -573,6 +573,32 @@ final class CameraManager: NSObject, ObservableObject {
         activityResetTask?.cancel()
         activityResetTask = nil
         self.activity = activity
+    }
+
+    private func beginSessionStart() {
+        lifecycle.sessionDidStop()
+        setActivity(lifecycle.activity)
+    }
+
+    private func completeSessionStart(isRunning: Bool) {
+        lifecycle.sessionDidStart(isRunning: isRunning)
+        setActivity(lifecycle.activity)
+    }
+
+    private func completeSessionStop() {
+        lifecycle.sessionDidStop()
+        setActivity(lifecycle.activity)
+    }
+
+    private func beginDeviceSwitch() -> Int {
+        let switchID = lifecycle.beginDeviceSwitch()
+        setActivity(lifecycle.activity)
+        return switchID
+    }
+
+    private func completeDeviceSwitch(_ switchID: Int, sessionIsRunning: Bool) {
+        lifecycle.completeDeviceSwitch(switchID, sessionIsRunning: sessionIsRunning)
+        setActivity(lifecycle.activity)
     }
 
     private func returnToReadyActivity() {

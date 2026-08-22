@@ -287,6 +287,7 @@ struct ContentView: View {
         .padding(.vertical, 8)
         .background(Color.black.opacity(0.5), in: Capsule())
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(message)
     }
 
     private var bottomControls: some View {

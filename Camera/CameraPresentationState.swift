@@ -26,6 +26,30 @@ nonisolated struct CameraStatusPresentation: Equatable {
     let allowsCapture: Bool
 }
 
+nonisolated struct CameraLifecycleState {
+    private(set) var activity: CameraActivity = .starting
+    private var latestSwitchID = 0
+
+    mutating func sessionDidStart(isRunning: Bool) {
+        activity = isRunning ? .ready : .starting
+    }
+
+    mutating func sessionDidStop() {
+        activity = .starting
+    }
+
+    mutating func beginDeviceSwitch() -> Int {
+        latestSwitchID += 1
+        activity = .switching
+        return latestSwitchID
+    }
+
+    mutating func completeDeviceSwitch(_ switchID: Int, sessionIsRunning: Bool) {
+        guard switchID == latestSwitchID else { return }
+        activity = sessionIsRunning ? .ready : .starting
+    }
+}
+
 nonisolated struct CameraCommandAvailability: Equatable {
     let canChangeMode: Bool
     let canCapture: Bool

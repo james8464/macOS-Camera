@@ -51,6 +51,28 @@ final class CameraPresentationStateTests: XCTestCase {
                              canSwitchCamera: false, canShowLastCapture: true))
     }
 
+    func testStoppingReadySessionPublishesNonReadyActivity() {
+        var lifecycle = CameraLifecycleState()
+        lifecycle.sessionDidStart(isRunning: true)
+
+        lifecycle.sessionDidStop()
+
+        XCTAssertEqual(lifecycle.activity, .starting)
+    }
+
+    func testOlderSwitchCompletionKeepsLatestSwitchActive() {
+        var lifecycle = CameraLifecycleState()
+        lifecycle.sessionDidStart(isRunning: true)
+        let firstSwitch = lifecycle.beginDeviceSwitch()
+        let secondSwitch = lifecycle.beginDeviceSwitch()
+
+        lifecycle.completeDeviceSwitch(firstSwitch, sessionIsRunning: true)
+
+        XCTAssertEqual(lifecycle.activity, .switching)
+        lifecycle.completeDeviceSwitch(secondSwitch, sessionIsRunning: true)
+        XCTAssertEqual(lifecycle.activity, .ready)
+    }
+
     func testTimerMenuTitlesAreExplicit() {
         XCTAssertEqual(TimerDuration.off.menuTitle, "Off")
         XCTAssertEqual(TimerDuration.sec3.menuTitle, "3 seconds")

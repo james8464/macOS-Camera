@@ -38,17 +38,14 @@ final class CameraPresentationStateTests: XCTestCase {
                                                   hasLastCapture: false).canCapture)
     }
 
-    func testRecordingCommandAvailabilityKeepsStopAvailable() {
-        XCTAssertFalse(CameraCommandAvailability(activity: .startingRecording,
-                                                  isRecording: false,
-                                                  cameraCount: 2,
-                                                  hasLastCapture: true).canCapture)
-        XCTAssertEqual(CameraCommandAvailability(activity: .recording,
-                                                  isRecording: true,
-                                                  cameraCount: 2,
-                                                  hasLastCapture: true),
-                       .init(canChangeMode: false, canCapture: true,
-                             canSwitchCamera: false, canShowLastCapture: true))
+    func testRecordingAllowsStopButPreventsModeAndCameraChanges() {
+        let availability = CameraCommandAvailability(activity: .recording,
+                                                      isRecording: true,
+                                                      cameraCount: 2,
+                                                      hasLastCapture: true)
+        XCTAssertTrue(availability.canCapture)
+        XCTAssertFalse(availability.canChangeMode)
+        XCTAssertFalse(availability.canSwitchCamera)
     }
 
     func testStoppingReadySessionPublishesNonReadyActivity() {

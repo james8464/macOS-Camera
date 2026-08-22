@@ -78,6 +78,7 @@ struct ContentView: View {
             value: camera.showShutterFlash
         )
         .background(CameraTheme.background)
+        .focusedSceneValue(\.cameraActions, focusedCameraActions)
         .task {
             await camera.start()
             syncSelectedDevice()
@@ -272,7 +273,7 @@ struct ContentView: View {
 
     private var bottomControls: some View {
         VStack(spacing: 20) {
-            ModePickerView(selectedMode: $selectedMode, availableModes: camera.availableModes)
+            ModePickerView(selectedMode: modeSelection, availableModes: camera.availableModes)
                 .frame(height: 44)
                 .disabled(!commandAvailability.canChangeMode || camera.isCapturingPhoto || camera.isTimerCountingDown)
 
@@ -294,7 +295,7 @@ struct ContentView: View {
 
     private var flipCameraButton: some View {
         Button {
-            Task { await camera.flipCamera() }
+            switchCamera()
         } label: {
             Image(systemName: "arrow.triangle.2.circlepath.camera")
                 .font(.system(size: 26, weight: .medium))
@@ -309,12 +310,12 @@ struct ContentView: View {
         .disabled(!commandAvailability.canSwitchCamera || camera.isCapturingPhoto || camera.isTimerCountingDown)
         .accessibilityLabel("Switch camera")
         .accessibilityHint("Uses the next available camera")
-        .help("Switch camera")
+        .help("Switch Camera (Command-Shift-C)")
     }
 
     private var galleryButton: some View {
         Button {
-            revealLastCapture()
+            showLastCapture()
         } label: {
             RecentCaptureThumbnail(url: camera.lastCaptureURL)
         }
@@ -322,12 +323,12 @@ struct ContentView: View {
         .disabled(!commandAvailability.canShowLastCapture)
         .accessibilityLabel("Open last capture in Finder")
         .accessibilityHint("Shows the most recent photo or video in Finder")
-        .help("Show the most recent capture in Finder")
+        .help("Show Last Capture (Command-Shift-O)")
     }
 
     private var shutterButton: some View {
         Button {
-            Task { await handleShutterTap() }
+            captureOrStop()
         } label: {
             ZStack {
                 Circle()
@@ -350,13 +351,13 @@ struct ContentView: View {
             }
         }
         .buttonStyle(.plain)
-        .keyboardShortcut(.space, modifiers: [])
         .disabled(!commandAvailability.canCapture || (camera.isCapturingPhoto && !camera.isTimerCountingDown))
         .opacity(!commandAvailability.canCapture || (camera.isCapturingPhoto && !camera.isTimerCountingDown) ? 0.65 : 1)
         .scaleEffect(isShutterAnimating ? 0.94 : 1.0)
         .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.7), value: isShutterAnimating)
         .accessibilityLabel(shutterAccessibilityLabel)
         .accessibilityHint(camera.isTimerCountingDown ? "Cancels the timer" : "")
+        .help(shutterHelp)
     }
 
     // MARK: - Error Handling
@@ -458,6 +459,52 @@ struct ContentView: View {
 
     // MARK: - Actions
 
+    private var focusedCameraActions: FocusedCameraActions {
+        FocusedCameraActions(
+            selectPhotoMode: { selectMode(.photo) },
+            selectVideoMode: { selectMode(.video) },
+            captureOrStop: { captureOrStop() },
+            switchCamera: { switchCamera() },
+            showLastCapture: { showLastCapture() },
+            availability: commandAvailability
+        )
+    }
+
+    private var modeSelection: Binding<CameraMode> {
+        Binding(
+            get: { selectedMode },
+            set: { selectMode($0) }
+        )
+    }
+
+    private func selectMode(_ mode: CameraMode) {
+        guard commandAvailability.canChangeMode,
+              !camera.isCapturingPhoto,
+              !camera.isTimerCountingDown
+        else { return }
+        selectedMode = mode
+    }
+
+    private func captureOrStop() {
+        guard commandAvailability.canCapture,
+              !camera.isCapturingPhoto || camera.isTimerCountingDown
+        else { return }
+        Task { await handleShutterTap() }
+    }
+
+    private func switchCamera() {
+        guard commandAvailability.canSwitchCamera,
+              !camera.isCapturingPhoto,
+              !camera.isTimerCountingDown
+        else { return }
+        Task { await camera.flipCamera() }
+    }
+
+    private func showLastCapture() {
+        guard commandAvailability.canShowLastCapture else { return }
+        revealLastCapture()
+    }
+
     private func syncSelectedDevice() {
         if let current = camera.selectedDeviceUniqueID {
             selectedDeviceID = current
@@ -518,6 +565,15 @@ struct ContentView: View {
             return "Capture Photo"
         case .video:
             return camera.isRecording ? "Stop Recording" : "Start Recording"
+        }
+    }
+
+    private var shutterHelp: String {
+        switch selectedMode {
+        case .photo:
+            return "Capture Photo (Space)"
+        case .video:
+            return camera.isRecording ? "Stop Recording (Space)" : "Start Recording (Space)"
         }
     }
 

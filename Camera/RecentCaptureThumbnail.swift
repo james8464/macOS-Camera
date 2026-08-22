@@ -30,7 +30,11 @@ struct RecentCaptureThumbnail: View {
         .task(id: url) {
             thumbnail = nil
             guard let url else { return }
-            let loadedThumbnail = await RecentCaptureThumbnailLoader.load(from: url)
+            let accessScope = AppSettings.saveDirectoryAccessScope(for: url)
+            let loadedThumbnail = await RecentCaptureThumbnailLoader.load(
+                from: url,
+                accessScope: accessScope
+            )
             guard !Task.isCancelled else { return }
             thumbnail = loadedThumbnail
         }
@@ -46,9 +50,14 @@ struct RecentCaptureThumbnail: View {
 private enum RecentCaptureThumbnailLoader {
     nonisolated private static let thumbnailPixelSize = 144
 
-    nonisolated static func load(from url: URL) async -> NSImage? {
+    nonisolated static func load(
+        from url: URL,
+        accessScope: SaveDirectoryAccessScope
+    ) async -> NSImage? {
         await Task.detached(priority: .utility) {
-            loadSynchronously(from: url)
+            SaveDirectoryAccess.perform(scope: accessScope) {
+                loadSynchronously(from: url)
+            }.value
         }.value
     }
 

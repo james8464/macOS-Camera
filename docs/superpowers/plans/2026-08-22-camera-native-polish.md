@@ -31,7 +31,7 @@
 **Interfaces:**
 - Produces: `CameraActivity`, `CameraStatusPresentation`, `CameraCommandAvailability`, and `TimerDuration.menuTitle`.
 
-- [ ] **Step 1: Add the XCTest target and failing tests**
+- [x] **Step 1: Add the XCTest target and failing tests**
 
 ```swift
 import XCTest
@@ -73,11 +73,11 @@ final class CameraPresentationStateTests: XCTestCase {
 }
 ```
 
-- [ ] **Step 2: Run the tests and verify they fail because the presentation types do not exist**
+- [x] **Step 2: Run the tests and verify they fail because the presentation types do not exist**
 
 Run: `xcodebuild test -project Camera.xcodeproj -scheme Camera -destination 'platform=macOS'`
 
-- [ ] **Step 3: Implement the minimal pure state types**
+- [x] **Step 3: Implement the minimal pure state types**
 
 ```swift
 enum CameraActivity: Equatable {
@@ -107,11 +107,11 @@ struct CameraCommandAvailability: Equatable {
 }
 ```
 
-- [ ] **Step 4: Run the full test suite and verify it passes**
+- [x] **Step 4: Run the full test suite and verify it passes**
 
 Run: `xcodebuild test -project Camera.xcodeproj -scheme Camera -destination 'platform=macOS'`
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add Camera/CameraPresentationState.swift CameraTests/CameraPresentationStateTests.swift Camera.xcodeproj/project.pbxproj
@@ -130,7 +130,7 @@ git commit -m "test(camera): add presentation state coverage"
 - Consumes: `CameraActivity.presentation` and `CameraCommandAvailability`.
 - Produces: `CameraManager.activity`, a retriggerable preview transition identity, and transient saved-state feedback.
 
-- [ ] **Step 1: Add failing tests for recording and error-safe presentation transitions**
+- [x] **Step 1: Add failing tests for recording and error-safe presentation transitions**
 
 ```swift
 func testStartingRecordingBlocksCaptureButRecordingAllowsStop() {
@@ -143,27 +143,27 @@ func testReadyPresentationHasNoStatusMessage() {
 }
 ```
 
-- [ ] **Step 2: Run the focused tests and verify the new expectations fail**
+- [x] **Step 2: Run the focused tests and verify the new expectations fail**
 
 Run: `xcodebuild test -project Camera.xcodeproj -scheme Camera -destination 'platform=macOS' -only-testing:CameraTests/CameraPresentationStateTests`
 
-- [ ] **Step 3: Publish activity at the existing AVFoundation boundaries**
+- [x] **Step 3: Publish activity at the existing AVFoundation boundaries**
 
 Set `.starting` before session configuration, `.ready` only after a running session is published, `.switching` around device reconfiguration, `.startingRecording` around recording startup, `.recording` after the delegate confirms recording, and `.saving(folderName:)` after a photo or movie is persisted. Return to `.ready` after a short cancellable status delay; persistent errors continue to supersede activity presentation.
 
-- [ ] **Step 4: Make preview fade retrigger when the selected device identity changes**
+- [x] **Step 4: Make preview fade retrigger when the selected device identity changes**
 
 Pass `selectedDeviceUniqueID` into `LiveCameraPreview`; when it changes, set the preview layer opacity to zero and run the existing 0.25-second fade unless Reduce Motion is enabled.
 
-- [ ] **Step 5: Reserve a fixed status slot in `ContentView`**
+- [x] **Step 5: Reserve a fixed status slot in `ContentView`**
 
 Render countdown, recording time, startup/switching, starting-recording, and saved confirmation through one fixed-height status container. Disable controls from `CameraCommandAvailability` rather than several divergent Boolean expressions.
 
-- [ ] **Step 6: Run tests and build**
+- [x] **Step 6: Run tests and build**
 
 Run: `xcodebuild test -project Camera.xcodeproj -scheme Camera -destination 'platform=macOS' && xcodebuild build -project Camera.xcodeproj -scheme Camera -configuration Debug -destination 'platform=macOS'`
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add Camera/CameraManager.swift Camera/CameraPreviewView.swift Camera/ContentView.swift Camera/CameraPresentationState.swift CameraTests/CameraPresentationStateTests.swift
@@ -183,33 +183,33 @@ git commit -m "feat(camera): smooth capture lifecycle feedback"
 - Consumes: `CameraManager.lastCaptureURL`, `TimerDuration.allCases`, and Reduce Motion.
 - Produces: `CameraControlButtonStyle`, `TimerMenu`, and `RecentCaptureThumbnail`.
 
-- [ ] **Step 1: Add the timer-title behavioural test from Task 1 for every duration and run it red**
+- [x] **Step 1: Add the timer-title behavioural test from Task 1 for every duration and run it red**
 
 Expected values: `Off`, `3 seconds`, `5 seconds`, `10 seconds`.
 
 Run: `xcodebuild test -project Camera.xcodeproj -scheme Camera -destination 'platform=macOS' -only-testing:CameraTests/CameraPresentationStateTests/testTimerMenuTitlesAreExplicit`
 
-- [ ] **Step 2: Implement material hover/press/focus styling**
+- [x] **Step 2: Implement material hover/press/focus styling**
 
 Create a reusable button style backed by `.regularMaterial`, a semantic border, `configuration.isPressed` scale/opacity, and `onHover` emphasis. Apply it to camera selector, settings, flip, gallery, and timer controls, preserving 44-point minimum targets and `.help` text.
 
-- [ ] **Step 3: Replace timer cycling with a checkmarked menu**
+- [x] **Step 3: Replace timer cycling with a checkmarked menu**
 
 Use `ForEach(TimerDuration.allCases)` menu buttons, show a checkmark beside the current choice, and persist selection through `AppSettings.timerDuration`.
 
-- [ ] **Step 4: Add the motion-sensitive mode selection indicator**
+- [x] **Step 4: Add the motion-sensitive mode selection indicator**
 
 Use a local `@Namespace`, title-case labels, and `matchedGeometryEffect` for a material selection capsule. With Reduce Motion, change selection without animation. Preserve selected accessibility traits.
 
-- [ ] **Step 5: Load and display the latest capture thumbnail**
+- [x] **Step 5: Load and display the latest capture thumbnail**
 
 Use `NSImage(contentsOf:)` off the main actor, return a cropped thumbnail for images, and use an AVFoundation frame generator for movies. On nil or decoding failure, render the existing gallery SF Symbol. Transition the thumbnail with opacity/scale while respecting Reduce Motion.
 
-- [ ] **Step 6: Run the test suite and build**
+- [x] **Step 6: Run the test suite and build**
 
 Run: `xcodebuild test -project Camera.xcodeproj -scheme Camera -destination 'platform=macOS' && xcodebuild build -project Camera.xcodeproj -scheme Camera -configuration Debug -destination 'platform=macOS'`
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add Camera/CameraControls.swift Camera/RecentCaptureThumbnail.swift Camera/ContentView.swift Camera/ModePickerView.swift Camera/CameraTheme.swift Camera/AppSettings.swift CameraTests/CameraPresentationStateTests.swift
@@ -228,7 +228,7 @@ git commit -m "feat(camera): polish native capture controls"
 - Consumes: `CameraCommandAvailability`.
 - Produces: `FocusedCameraActions`, `FocusedCameraActionsKey`, and `CameraCommands`.
 
-- [ ] **Step 1: Add a failing availability test for recording mode**
+- [x] **Step 1: Add a failing availability test for recording mode**
 
 ```swift
 func testRecordingAllowsStopButPreventsModeAndCameraChanges() {
@@ -242,23 +242,23 @@ func testRecordingAllowsStopButPreventsModeAndCameraChanges() {
 }
 ```
 
-- [ ] **Step 2: Run the focused test and verify it fails for the expected availability branch**
+- [x] **Step 2: Run the focused test and verify it fails for the expected availability branch**
 
 Run: `xcodebuild test -project Camera.xcodeproj -scheme Camera -destination 'platform=macOS' -only-testing:CameraTests/CameraPresentationStateTests/testRecordingAllowsStopButPreventsModeAndCameraChanges`
 
-- [ ] **Step 3: Implement focused actions and commands**
+- [x] **Step 3: Implement focused actions and commands**
 
 Expose closures for photo mode, video mode, capture/stop, switch camera, and show last capture. Install them with `.focusedSceneValue`, then add a `CommandMenu("Camera")` using shortcuts Command-1, Command-2, Space, Command-Shift-C, and Command-Shift-O. Disable each command from the matching availability flag.
 
-- [ ] **Step 4: Remove duplicate local keyboard shortcuts and add discoverable help**
+- [x] **Step 4: Remove duplicate local keyboard shortcuts and add discoverable help**
 
 Let menu commands own shortcuts, keep button help strings such as `Capture Photo (Space)`, and ensure the active window supplies actions.
 
-- [ ] **Step 5: Run tests and build**
+- [x] **Step 5: Run tests and build**
 
 Run: `xcodebuild test -project Camera.xcodeproj -scheme Camera -destination 'platform=macOS' && xcodebuild build -project Camera.xcodeproj -scheme Camera -configuration Debug -destination 'platform=macOS'`
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add Camera/CameraCommands.swift Camera/CameraApp.swift Camera/ContentView.swift Camera/CameraPresentationState.swift CameraTests/CameraPresentationStateTests.swift
@@ -277,27 +277,27 @@ git commit -m "feat(camera): add native camera commands"
 - Consumes: existing `AppSettings`, `CameraCapabilitiesStore`, and capture status.
 - Produces: `SettingsView` with General, Capture, and Viewfinder tabs.
 
-- [ ] **Step 1: Move `SettingsView` into its own file without changing behaviour and build**
+- [x] **Step 1: Move `SettingsView` into its own file without changing behaviour and build**
 
 Run: `xcodebuild build -project Camera.xcodeproj -scheme Camera -configuration Debug -destination 'platform=macOS'`
 
-- [ ] **Step 2: Split Settings into native tabs**
+- [x] **Step 2: Split Settings into native tabs**
 
 Use `TabView` with `Label("General", systemImage: "gearshape")`, `Label("Capture", systemImage: "camera")`, and `Label("Viewfinder", systemImage: "viewfinder")`. Give each tab a stable 560-by-420 content frame and avoid a single cross-category scroll view.
 
-- [ ] **Step 3: Simplify folder actions and copy**
+- [x] **Step 3: Simplify folder actions and copy**
 
 Keep `Choose…` visible and move Reveal and Reset into an ellipsis menu. Rename the toggle to `Remember last camera mode`; use title case for headings.
 
-- [ ] **Step 4: Finish accessibility state communication**
+- [x] **Step 4: Finish accessibility state communication**
 
 Mark the stable status container as a frequently updating status element, ensure mode selection uses shape and selected traits, add help to every icon-only control, and keep motion optional. Do not claim VoiceOver compliance from code alone.
 
-- [ ] **Step 5: Run the full suite and build**
+- [x] **Step 5: Run the full suite and build**
 
 Run: `xcodebuild test -project Camera.xcodeproj -scheme Camera -destination 'platform=macOS' && xcodebuild build -project Camera.xcodeproj -scheme Camera -configuration Debug -destination 'platform=macOS'`
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add Camera/SettingsView.swift Camera/AppSettings.swift Camera/ContentView.swift Camera.xcodeproj/project.pbxproj
@@ -323,7 +323,7 @@ Run: `xcodebuild clean test -project Camera.xcodeproj -scheme Camera -destinatio
 
 Inspect startup, Photo, Video, timer menu, recording-start state without actually preserving an unwanted movie, all Settings tabs, hover/press feedback, recent-thumbnail fallback, and accessibility labels. Repeat with Reduce Motion enabled when feasible.
 
-- [ ] **Step 3: Request code review against commit `0d2706c` and fix all Critical or Important findings**
+- [x] **Step 3: Request code review against commit `0d2706c` and fix all Critical or Important findings**
 
 Re-run the full test and build commands after any fix.
 

@@ -74,12 +74,17 @@ nonisolated struct CameraCommandAvailability: Equatable {
         cameraCount: Int,
         hasLastCapture: Bool,
         isCapturingPhoto: Bool,
-        isTimerCountingDown: Bool
+        isTimerCountingDown: Bool,
+        isSessionOperational: Bool
     ) {
         let busy = activity == .starting || activity == .switching || activity == .startingRecording
-        canChangeMode = !busy && !isRecording && !isCapturingPhoto && !isTimerCountingDown
-        canCapture = !busy && (!isCapturingPhoto || isTimerCountingDown)
-        canSwitchCamera = !busy && !isRecording && cameraCount > 1
+        let cameraOperational = isSessionOperational && cameraCount > 0
+        let canCancelCurrentAction = isRecording || isTimerCountingDown
+        canChangeMode = cameraOperational && !busy && !isRecording
+            && !isCapturingPhoto && !isTimerCountingDown
+        canCapture = canCancelCurrentAction
+            || (cameraOperational && !busy && !isCapturingPhoto)
+        canSwitchCamera = cameraOperational && !busy && !isRecording && cameraCount > 1
             && !isCapturingPhoto && !isTimerCountingDown
         canShowLastCapture = hasLastCapture
     }

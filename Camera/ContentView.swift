@@ -150,26 +150,14 @@ struct ContentView: View {
     private var topBar: some View {
         HStack(spacing: 16) {
             if camera.availableVideoDevices.count > 1 {
-                Menu {
-                    ForEach(camera.availableVideoDevices, id: \.uniqueID) { device in
-                        Button(device.localizedName) {
-                            selectedDeviceID = device.uniqueID
-                        }
-                    }
-                } label: {
-                    Label(currentDeviceName, systemImage: "camera.rotate")
-                        .labelStyle(.titleAndIcon)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(CameraTheme.controlForeground)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 44)
-                }
-                .menuStyle(.button)
-                .buttonStyle(CameraControlButtonStyle(shape: .capsule))
-                .fixedSize()
+                CameraSelectorMenu(
+                    currentDeviceName: currentDeviceName,
+                    devices: camera.availableVideoDevices.map {
+                        CameraSelectionOption(id: $0.uniqueID, name: $0.localizedName)
+                    },
+                    selectDevice: { selectedDeviceID = $0 }
+                )
                 .disabled(!commandAvailability.canSwitchCamera)
-                .accessibilityLabel("Select camera: \(currentDeviceName)")
-                .help("Select camera")
             } else {
                 Text(currentDeviceName)
                     .font(.system(size: 13, weight: .semibold))
@@ -207,6 +195,7 @@ struct ContentView: View {
 
     private var timerControl: some View {
         TimerMenu(selection: $timerDuration)
+            .disabled(!commandAvailability.canChangeMode)
     }
 
     private var recordingIndicator: some View {
@@ -232,7 +221,8 @@ struct ContentView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(Color.black.opacity(0.5), in: Capsule())
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().stroke(CameraTheme.controlBorder, lineWidth: 1))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
             showTimerCountdown
@@ -268,7 +258,8 @@ struct ContentView: View {
         .foregroundStyle(CameraTheme.controlForeground)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(Color.black.opacity(0.5), in: Capsule())
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().stroke(CameraTheme.controlBorder, lineWidth: 1))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(message)
     }
@@ -334,7 +325,15 @@ struct ContentView: View {
         } label: {
             ZStack {
                 Circle()
-                    .strokeBorder(CameraTheme.shutterRing, lineWidth: 3)
+                    .strokeBorder(
+                        commandAvailability.canCapture
+                            ? CameraTheme.shutterRing
+                            : CameraTheme.controlDisabledBorder,
+                        style: StrokeStyle(
+                            lineWidth: 3,
+                            dash: commandAvailability.canCapture ? [] : [6, 4]
+                        )
+                    )
                     .frame(width: CameraTheme.captureButtonSize, height: CameraTheme.captureButtonSize)
 
                 if selectedMode == .photo {
@@ -354,7 +353,7 @@ struct ContentView: View {
         }
         .buttonStyle(.plain)
         .disabled(!commandAvailability.canCapture)
-        .opacity(commandAvailability.canCapture ? 1 : 0.65)
+        .opacity(commandAvailability.canCapture ? 1 : 0.72)
         .scaleEffect(isShutterAnimating ? 0.94 : 1.0)
         .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.7), value: isShutterAnimating)
         .accessibilityLabel(shutterAccessibilityLabel)
@@ -540,11 +539,20 @@ struct ContentView: View {
 
     private func revealLastCapture() {
         guard let url = camera.lastCaptureURL else { return }
-        if FileManager.default.fileExists(atPath: url.path) {
+        let access = SaveDirectoryAccess.perform(
+            scope: AppSettings.saveDirectoryAccessScope(for: url)
+        ) {
+            guard FileManager.default.fileExists(atPath: url.path) else { return false }
             NSWorkspace.shared.activateFileViewerSelecting([url])
-        } else {
+            return true
+        }
+
+        guard !access.value else { return }
+        if access.disposition.canConfirmFileAbsence {
             camera.errorMessage = "Camera couldn't find the last capture. It may have been moved or deleted."
             camera.lastCaptureURL = nil
+        } else {
+            camera.errorMessage = "Camera couldn't access the last capture. Re-select the save folder in Settings and try again."
         }
     }
 
@@ -592,7 +600,10 @@ struct ContentView: View {
             cameraCount: camera.availableVideoDevices.count,
             hasLastCapture: camera.lastCaptureURL != nil,
             isCapturingPhoto: camera.isCapturingPhoto,
-            isTimerCountingDown: camera.isTimerCountingDown
+            isTimerCountingDown: camera.isTimerCountingDown,
+            isSessionOperational: camera.isSessionRunning
+                && !camera.isCameraUnavailable
+                && !camera.isPermissionDenied
         )
     }
 }

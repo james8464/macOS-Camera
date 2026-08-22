@@ -3,6 +3,7 @@ import SwiftUI
 struct ModePickerView: View {
     @Binding var selectedMode: CameraMode
     let availableModes: [CameraMode]
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var selectionIndicator
 
@@ -38,6 +39,15 @@ struct ModePickerView: View {
             }
         }
         .frame(height: 44)
+        .padding(.horizontal, 4)
+        .overlay {
+            if !isEnabled {
+                Capsule().stroke(
+                    CameraTheme.controlDisabledBorder,
+                    style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])
+                )
+            }
+        }
     }
 }
 

@@ -213,14 +213,15 @@ struct SettingsView: View {
             statusMessage = "Camera can't access the save folder. Choose another folder."
             return
         }
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer {
-            if accessed {
-                url.stopAccessingSecurityScopedResource()
-            }
+        let access = SaveDirectoryAccess.perform(
+            scope: AppSettings.saveDirectoryAccessScope(for: url)
+        ) {
+            NSWorkspace.shared.open(url)
         }
-        if !NSWorkspace.shared.open(url) {
-            statusMessage = "Finder couldn't open “\(url.lastPathComponent)”."
+        if !access.value {
+            statusMessage = access.disposition == .unavailable
+                ? "Camera can't access “\(url.lastPathComponent)” anymore. Choose the folder again."
+                : "Finder couldn't open “\(url.lastPathComponent)”."
         }
     }
 }

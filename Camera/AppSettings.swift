@@ -287,6 +287,34 @@ struct AppSettings {
         resolveBookmark()
     }
 
+    static func saveDirectoryAccessScope(for targetURL: URL) -> SaveDirectoryAccessScope {
+        guard let bookmarkData = UserDefaults.standard.data(forKey: saveDirectoryBookmarkKey) else {
+            return SaveDirectoryAccess.scope(
+                for: targetURL,
+                directoryURL: defaultPicturesDirectory(),
+                requiresSecurityScope: false
+            )
+        }
+
+        var isStale = false
+        guard let directoryURL = try? URL(
+            resolvingBookmarkData: bookmarkData,
+            options: [.withSecurityScope],
+            relativeTo: nil,
+            bookmarkDataIsStale: &isStale
+        )
+        else { return .unavailable }
+
+        if isStale {
+            try? setSaveDirectoryURL(directoryURL)
+        }
+        return SaveDirectoryAccess.scope(
+            for: targetURL,
+            directoryURL: directoryURL,
+            requiresSecurityScope: true
+        )
+    }
+
     static func displayPath() -> String {
         if let url = saveDirectoryURL {
             return url.path

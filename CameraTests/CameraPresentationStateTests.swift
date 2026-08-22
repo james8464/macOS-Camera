@@ -29,23 +29,51 @@ final class CameraPresentationStateTests: XCTestCase {
         XCTAssertEqual(CameraCommandAvailability(activity: .ready,
                                                   isRecording: false,
                                                   cameraCount: 2,
-                                                  hasLastCapture: true),
+                                                  hasLastCapture: true,
+                                                  isCapturingPhoto: false,
+                                                  isTimerCountingDown: false),
                        .init(canChangeMode: true, canCapture: true,
                              canSwitchCamera: true, canShowLastCapture: true))
         XCTAssertFalse(CameraCommandAvailability(activity: .switching,
                                                   isRecording: false,
                                                   cameraCount: 2,
-                                                  hasLastCapture: false).canCapture)
+                                                  hasLastCapture: false,
+                                                  isCapturingPhoto: false,
+                                                  isTimerCountingDown: false).canCapture)
     }
 
     func testRecordingAllowsStopButPreventsModeAndCameraChanges() {
         let availability = CameraCommandAvailability(activity: .recording,
                                                       isRecording: true,
                                                       cameraCount: 2,
-                                                      hasLastCapture: true)
+                                                      hasLastCapture: true,
+                                                      isCapturingPhoto: false,
+                                                      isTimerCountingDown: false)
         XCTAssertTrue(availability.canCapture)
         XCTAssertFalse(availability.canChangeMode)
         XCTAssertFalse(availability.canSwitchCamera)
+    }
+
+    func testCaptureAvailabilityBlocksPhotoCaptureButKeepsTimerCancellationAvailable() {
+        let photoCapture = CameraCommandAvailability(activity: .ready,
+                                                      isRecording: false,
+                                                      cameraCount: 2,
+                                                      hasLastCapture: false,
+                                                      isCapturingPhoto: true,
+                                                      isTimerCountingDown: false)
+        XCTAssertFalse(photoCapture.canChangeMode)
+        XCTAssertFalse(photoCapture.canCapture)
+        XCTAssertFalse(photoCapture.canSwitchCamera)
+
+        let timerCountdown = CameraCommandAvailability(activity: .ready,
+                                                        isRecording: false,
+                                                        cameraCount: 2,
+                                                        hasLastCapture: false,
+                                                        isCapturingPhoto: false,
+                                                        isTimerCountingDown: true)
+        XCTAssertFalse(timerCountdown.canChangeMode)
+        XCTAssertTrue(timerCountdown.canCapture)
+        XCTAssertFalse(timerCountdown.canSwitchCamera)
     }
 
     func testStoppingReadySessionPublishesNonReadyActivity() {

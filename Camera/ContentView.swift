@@ -167,7 +167,7 @@ struct ContentView: View {
                 .menuStyle(.button)
                 .buttonStyle(CameraControlButtonStyle(shape: .capsule))
                 .fixedSize()
-                .disabled(!commandAvailability.canSwitchCamera || camera.isCapturingPhoto || camera.isTimerCountingDown)
+                .disabled(!commandAvailability.canSwitchCamera)
                 .accessibilityLabel("Select camera: \(currentDeviceName)")
                 .help("Select camera")
             } else {
@@ -275,7 +275,7 @@ struct ContentView: View {
         VStack(spacing: 20) {
             ModePickerView(selectedMode: modeSelection, availableModes: camera.availableModes)
                 .frame(height: 44)
-                .disabled(!commandAvailability.canChangeMode || camera.isCapturingPhoto || camera.isTimerCountingDown)
+                .disabled(!commandAvailability.canChangeMode)
 
             HStack(spacing: 0) {
                 flipCameraButton
@@ -307,7 +307,7 @@ struct ContentView: View {
                 .frame(width: CameraTheme.controlButtonSize, height: CameraTheme.controlButtonSize)
         }
         .buttonStyle(CameraControlButtonStyle())
-        .disabled(!commandAvailability.canSwitchCamera || camera.isCapturingPhoto || camera.isTimerCountingDown)
+        .disabled(!commandAvailability.canSwitchCamera)
         .accessibilityLabel("Switch camera")
         .accessibilityHint("Uses the next available camera")
         .help("Switch Camera (Command-Shift-C)")
@@ -351,8 +351,8 @@ struct ContentView: View {
             }
         }
         .buttonStyle(.plain)
-        .disabled(!commandAvailability.canCapture || (camera.isCapturingPhoto && !camera.isTimerCountingDown))
-        .opacity(!commandAvailability.canCapture || (camera.isCapturingPhoto && !camera.isTimerCountingDown) ? 0.65 : 1)
+        .disabled(!commandAvailability.canCapture)
+        .opacity(commandAvailability.canCapture ? 1 : 0.65)
         .scaleEffect(isShutterAnimating ? 0.94 : 1.0)
         .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.7), value: isShutterAnimating)
         .accessibilityLabel(shutterAccessibilityLabel)
@@ -478,25 +478,17 @@ struct ContentView: View {
     }
 
     private func selectMode(_ mode: CameraMode) {
-        guard commandAvailability.canChangeMode,
-              !camera.isCapturingPhoto,
-              !camera.isTimerCountingDown
-        else { return }
+        guard commandAvailability.canChangeMode else { return }
         selectedMode = mode
     }
 
     private func captureOrStop() {
-        guard commandAvailability.canCapture,
-              !camera.isCapturingPhoto || camera.isTimerCountingDown
-        else { return }
+        guard commandAvailability.canCapture else { return }
         Task { await handleShutterTap() }
     }
 
     private func switchCamera() {
-        guard commandAvailability.canSwitchCamera,
-              !camera.isCapturingPhoto,
-              !camera.isTimerCountingDown
-        else { return }
+        guard commandAvailability.canSwitchCamera else { return }
         Task { await camera.flipCamera() }
     }
 
@@ -596,7 +588,9 @@ struct ContentView: View {
             activity: camera.activity,
             isRecording: camera.isRecording,
             cameraCount: camera.availableVideoDevices.count,
-            hasLastCapture: camera.lastCaptureURL != nil
+            hasLastCapture: camera.lastCaptureURL != nil,
+            isCapturingPhoto: camera.isCapturingPhoto,
+            isTimerCountingDown: camera.isTimerCountingDown
         )
     }
 }

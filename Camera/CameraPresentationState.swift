@@ -68,11 +68,19 @@ nonisolated struct CameraCommandAvailability: Equatable {
         self.canShowLastCapture = canShowLastCapture
     }
 
-    init(activity: CameraActivity, isRecording: Bool, cameraCount: Int, hasLastCapture: Bool) {
+    init(
+        activity: CameraActivity,
+        isRecording: Bool,
+        cameraCount: Int,
+        hasLastCapture: Bool,
+        isCapturingPhoto: Bool,
+        isTimerCountingDown: Bool
+    ) {
         let busy = activity == .starting || activity == .switching || activity == .startingRecording
-        canChangeMode = !busy && !isRecording
-        canCapture = !busy
+        canChangeMode = !busy && !isRecording && !isCapturingPhoto && !isTimerCountingDown
+        canCapture = !busy && (!isCapturingPhoto || isTimerCountingDown)
         canSwitchCamera = !busy && !isRecording && cameraCount > 1
+            && !isCapturingPhoto && !isTimerCountingDown
         canShowLastCapture = hasLastCapture
     }
 }

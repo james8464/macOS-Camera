@@ -1,0 +1,37 @@
+import XCTest
+@testable import Camera
+
+final class CameraPresentationStateTests: XCTestCase {
+    func testStartingAndSwitchingDisableCaptureWithSpecificStatus() {
+        XCTAssertEqual(CameraActivity.starting.presentation.message, "Starting camera…")
+        XCTAssertFalse(CameraActivity.starting.presentation.allowsCapture)
+        XCTAssertEqual(CameraActivity.switching.presentation.message, "Switching camera…")
+        XCTAssertFalse(CameraActivity.switching.presentation.allowsCapture)
+    }
+
+    func testReadyAndSavingKeepStableCaptureAvailability() {
+        XCTAssertTrue(CameraActivity.ready.presentation.allowsCapture)
+        XCTAssertEqual(CameraActivity.saving(folderName: "Pictures").presentation.message,
+                       "Saved to Pictures")
+        XCTAssertTrue(CameraActivity.saving(folderName: "Pictures").presentation.allowsCapture)
+    }
+
+    func testCommandsRespectBusyAndDeviceState() {
+        XCTAssertEqual(CameraCommandAvailability(activity: .ready,
+                                                  isRecording: false,
+                                                  cameraCount: 2,
+                                                  hasLastCapture: true),
+                       .init(canChangeMode: true, canCapture: true,
+                             canSwitchCamera: true, canShowLastCapture: true))
+        XCTAssertFalse(CameraCommandAvailability(activity: .switching,
+                                                  isRecording: false,
+                                                  cameraCount: 2,
+                                                  hasLastCapture: false).canCapture)
+    }
+
+    func testTimerMenuTitlesAreExplicit() {
+        XCTAssertEqual(TimerDuration.off.menuTitle, "Off")
+        XCTAssertEqual(TimerDuration.sec3.menuTitle, "3 seconds")
+        XCTAssertEqual(TimerDuration.sec10.menuTitle, "10 seconds")
+    }
+}

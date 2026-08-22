@@ -187,6 +187,15 @@ enum TimerDuration: Int, CaseIterable, Identifiable, Sendable {
         case .sec10: return "10s"
         }
     }
+
+    var menuTitle: String {
+        switch self {
+        case .off: return "Off"
+        case .sec3: return "3 seconds"
+        case .sec5: return "5 seconds"
+        case .sec10: return "10 seconds"
+        }
+    }
 }
 
 struct AppSettings {

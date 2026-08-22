@@ -254,6 +254,8 @@ struct ContentView: View {
         }
         .frame(height: 64)
         .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.updatesFrequently)
     }
 
     private func activityIndicator(message: String, systemImage: String) -> some View {

@@ -319,7 +319,7 @@ git commit -m "feat(settings): adopt native tabbed preferences"
 
 Run: `xcodebuild clean test -project Camera.xcodeproj -scheme Camera -destination 'platform=macOS' && xcodebuild build -project Camera.xcodeproj -scheme Camera -configuration Release -destination 'platform=macOS'`
 
-- [x] **Step 2: Run the app and inspect the required states**
+- [ ] **Step 2: Run the app and inspect the required states**
 
 Inspect startup, Photo, Video, timer menu, recording-start state without actually preserving an unwanted movie, all Settings tabs, hover/press feedback, recent-thumbnail fallback, and accessibility labels. Repeat with Reduce Motion enabled when feasible.
 

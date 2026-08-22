@@ -96,23 +96,53 @@ struct TimerMenu: View {
                 }
             }
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "timer")
-                    .font(.system(size: 17, weight: .semibold))
-
-                Text(selection.title)
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-            }
-            .foregroundStyle(selection == .off ? CameraTheme.controlForeground : CameraTheme.selectedMode)
-            .frame(minWidth: 64, minHeight: 44)
-            .padding(.horizontal, 8)
+            TimerMenuLabel(selection: selection)
         }
-        .menuStyle(.button)
-        .buttonStyle(CameraControlButtonStyle(shape: .capsule))
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityLabel("Timer: \(selection.menuTitle)")
         .accessibilityHint("Choose a timer duration")
         .help("Choose photo timer duration")
+    }
+}
+
+private struct TimerMenuLabel: View {
+    let selection: TimerDuration
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovering = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "timer")
+                .font(.system(size: 17, weight: .semibold))
+
+            Text(selection.title)
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+        }
+        .foregroundStyle(selection == .off ? CameraTheme.controlForeground : CameraTheme.selectedMode)
+        .frame(minWidth: 64, minHeight: 44)
+        .padding(.horizontal, 8)
+        .contentShape(Capsule())
+        .background(.regularMaterial, in: Capsule())
+        .background(
+            Capsule().fill(isHovering ? CameraTheme.controlHoverFill : .clear)
+        )
+        .overlay(
+            Capsule().stroke(CameraTheme.controlBorder, lineWidth: 1)
+        )
+        .shadow(
+            color: CameraTheme.controlShadow.opacity(isHovering ? 1 : 0),
+            radius: 8,
+            y: 2
+        )
+        .scaleEffect(isHovering && !reduceMotion ? 1.025 : 1)
+        .animation(
+            reduceMotion ? nil : .easeOut(duration: 0.14),
+            value: isHovering
+        )
+        .onHover { isHovering = $0 }
     }
 }

@@ -315,11 +315,11 @@ git commit -m "feat(settings): adopt native tabbed preferences"
 - Consumes: the complete app and test suite.
 - Produces: a clean, reviewed, pushed `codex/camera-polish` branch.
 
-- [ ] **Step 1: Run automated verification from a clean build directory**
+- [x] **Step 1: Run automated verification from a clean build directory**
 
 Run: `xcodebuild clean test -project Camera.xcodeproj -scheme Camera -destination 'platform=macOS' && xcodebuild build -project Camera.xcodeproj -scheme Camera -configuration Release -destination 'platform=macOS'`
 
-- [ ] **Step 2: Run the app and inspect the required states**
+- [x] **Step 2: Run the app and inspect the required states**
 
 Inspect startup, Photo, Video, timer menu, recording-start state without actually preserving an unwanted movie, all Settings tabs, hover/press feedback, recent-thumbnail fallback, and accessibility labels. Repeat with Reduce Motion enabled when feasible.
 
@@ -327,11 +327,11 @@ Inspect startup, Photo, Video, timer menu, recording-start state without actuall
 
 Re-run the full test and build commands after any fix.
 
-- [ ] **Step 4: Remove internal audit screenshots and verify the diff**
+- [x] **Step 4: Remove internal audit screenshots and verify the diff**
 
 Run: `git status --short && git diff --check && git diff --stat 0d2706c..HEAD`
 
-- [ ] **Step 5: Commit the completed plan and any final fixes**
+- [x] **Step 5: Commit the completed plan and any final fixes**
 
 ```bash
 git add docs/superpowers/plans/2026-08-22-camera-native-polish.md Camera CameraTests Camera.xcodeproj

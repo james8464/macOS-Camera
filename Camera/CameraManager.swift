@@ -48,7 +48,7 @@ final class CameraManager: NSObject, ObservableObject {
     private var recordingStartedAt: Date?
     private var hasAudioAccess = false
     private var hasObserversRegistered = false
-    private var timerCancelled = false
+    private var activeCountdown: UUID?
     private var isAttemptingRecovery = false
 
     var activeVideoDevice: AVCaptureDevice? {
@@ -114,6 +114,7 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     func stop() async {
+        cancelTimer()
         await withCheckedContinuation { continuation in
             sessionQueue.async {
                 if self.session.isRunning {
@@ -228,22 +229,27 @@ final class CameraManager: NSObject, ObservableObject {
     // MARK: - Timer
 
     func startTimer(duration: Int) async -> Bool {
-        timerCancelled = false
+        guard duration > 0, !Task.isCancelled, activeCountdown == nil else { return false }
+        let id = UUID()
+        activeCountdown = id
         isTimerCountingDown = true
-
-        for count in (1...duration).reversed() {
-            if timerCancelled || Task.isCancelled { break }
-            timerCount = count
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
+        defer {
+            if activeCountdown == id { cancelTimer() }
         }
-
-        isTimerCountingDown = false
-        timerCount = 0
-        return !timerCancelled
+        for count in (1...duration).reversed() {
+            guard activeCountdown == id, !Task.isCancelled else { return false }
+            timerCount = count
+            do {
+                try await Task.sleep(nanoseconds: 1_000_000_000)
+            } catch {
+                return false
+            }
+        }
+        return activeCountdown == id && !Task.isCancelled
     }
 
     func cancelTimer() {
-        timerCancelled = true
+        activeCountdown = nil
         isTimerCountingDown = false
         timerCount = 0
     }
@@ -262,6 +268,7 @@ final class CameraManager: NSObject, ObservableObject {
             guard shouldProceed else { return nil }
         }
 
+        guard !Task.isCancelled else { return nil }
         let data = await withCheckedContinuation { (continuation: CheckedContinuation<Data?, Never>) in
             sessionQueue.async {
                 guard self.photoOutput.connection(with: .video) != nil else {

@@ -64,6 +64,7 @@ struct ContentView: View {
             }
         }
         .background(CameraTheme.background)
+        .onDisappear { camera.cancelTimer() }
         .task {
             await camera.start()
             syncSelectedDevice()
@@ -406,11 +407,13 @@ struct ContentView: View {
     }
 
     private func handleShutterTap() async {
+        if camera.isTimerCountingDown {
+            camera.cancelTimer()
+            return
+        }
         switch selectedMode {
         case .photo:
-            if await camera.capturePhoto() == nil, camera.errorMessage == nil {
-                camera.errorMessage = "Could not save photo to \"\(saveDirectoryPath)\". Check that the folder exists and you have write permission."
-            }
+            _ = await camera.capturePhoto()
         case .video:
             if camera.isRecording {
                 await camera.stopRecording()
@@ -471,6 +474,7 @@ struct ContentView: View {
     }
 
     private var shutterAccessibilityLabel: String {
+        if camera.isTimerCountingDown { return "Cancel countdown" }
         switch selectedMode {
         case .photo:
             return "Capture Photo"

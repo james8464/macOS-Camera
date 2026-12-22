@@ -1,6 +1,6 @@
 # Camera for macOS
 
-Take a timed photo or record a video from a Mac camera. Choose a capture folder, change the framing grid and reveal the last capture in Finder.
+Camera is a SwiftUI app for taking photos and recording video on a Mac. Pick a save folder, line up the shot with the grid and set a timer. You can open the latest capture in Finder from the viewfinder.
 
 | Photo controls | Capture settings |
 | --- | --- |
@@ -12,7 +12,7 @@ These are offline renders of the SwiftUI views with a placeholder preview and ex
 
 Open `Camera.xcodeproj` in Xcode. Select Camera and run on a Mac with macOS 26.5 or later. Select a local signing team if required. Grant camera access to preview and microphone access for audio. Check the destination under Settings before recording.
 
-Set a delay in Photo mode and press the shutter. Press it again during the countdown to cancel. A cancelled countdown cannot finish a later one.
+Set a delay in Photo mode and press the shutter. Press it again during the countdown to cancel. Start a second timer straight away. The first timer should never trigger the shutter.
 
 ## Verify the countdown
 

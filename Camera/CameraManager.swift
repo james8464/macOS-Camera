@@ -31,7 +31,8 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var isSessionInterrupted = false
     @Published var isPermissionDenied = false
 
-    @Published var lastCaptureURL: URL?
+    @Published private(set) var recentCaptures: [URL] = []
+    var lastCaptureURL: URL? { recentCaptures.first }
 
     let availableModes: [CameraMode] = CameraMode.allCases
     nonisolated let session = AVCaptureSession()
@@ -403,7 +404,7 @@ final class CameraManager: NSObject, ObservableObject {
 
                 let formatter = DateFormatter()
                 formatter.dateFormat = "yyyyMMdd_HHmmss"
-                let filename = "VID_\(formatter.string(from: Date())).mov"
+                let filename = "VID_\(formatter.string(from: Date()))_\(UUID().uuidString.prefix(8)).mov"
                 let fileURL = targetDirectory.appendingPathComponent(filename)
 
                 self.movieOutput.startRecording(to: fileURL, recordingDelegate: self)
@@ -424,7 +425,26 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     func registerCapture(at url: URL) {
-        lastCaptureURL = url
+        let file = url.standardizedFileURL
+        recentCaptures = [file] + recentCaptures.filter { $0 != file }.prefix(11)
+    }
+
+    func clearRecents() {
+        recentCaptures.removeAll()
+    }
+
+    // Only forget files the user actually tried to open. A disconnected
+    // external drive shouldn't wipe the rest of the session.
+    func availableCaptures(_ selection: Set<URL>) -> [URL] {
+        let requested = recentCaptures.filter(selection.contains)
+        let missing = Set(requested.filter { !FileManager.default.fileExists(atPath: $0.path) })
+        if !missing.isEmpty {
+            recentCaptures.removeAll(where: missing.contains)
+            errorMessage = missing.count == 1
+                ? "One capture is unavailable. Check whether the file moved or the drive is connected."
+                : "\(missing.count) captures are unavailable. Check the save folder."
+        }
+        return requested.filter { !missing.contains($0) }
     }
 
     // MARK: - Configuration

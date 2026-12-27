@@ -5,6 +5,7 @@ import Combine
 
 struct ContentView: View {
     @StateObject private var camera = CameraManager()
+    @State private var showingRecents = false
     @State private var selectedMode: CameraMode = .photo
     @State private var selectedDeviceID: String?
     @State private var saveDirectoryPath = AppSettings.displayPath()
@@ -258,7 +259,7 @@ struct ContentView: View {
 
     private var galleryButton: some View {
         Button {
-            revealLastCapture()
+            if let latest = camera.lastCaptureURL { reveal([latest]) }
         } label: {
             Image(systemName: "photo.on.rectangle")
                 .font(.system(size: 24, weight: .medium))
@@ -271,7 +272,36 @@ struct ContentView: View {
         .disabled(camera.lastCaptureURL == nil)
         .opacity(camera.lastCaptureURL == nil ? 0.4 : 1.0)
         .accessibilityLabel("Open last capture in Finder")
-        .accessibilityHint("Double tap to reveal the most recent photo or video")
+        .accessibilityHint("Press Command-Y to choose from this session.")
+        .help("Show latest in Finder. Right-click or press ⌘Y for recent captures.")
+        .overlay(alignment: .bottomTrailing) {
+            if !camera.recentCaptures.isEmpty {
+                Button {
+                    showingRecents = true
+                } label: {
+                    Image(systemName: "chevron.up.circle.fill")
+                        .font(.title2)
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.black, CameraTheme.selectedMode)
+                        .padding(4)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Recent captures")
+                .help("Recent captures (⌘Y)")
+                .keyboardShortcut("y", modifiers: .command)
+                .offset(x: 10, y: 10)
+            }
+        }
+        .contextMenu {
+            Button("Recent Captures…") { showingRecents = true }
+            Button("Show All in Finder") { reveal(Set(camera.recentCaptures)) }
+        }
+        .popover(isPresented: $showingRecents) {
+            RecentCapturesView(files: camera.recentCaptures, reveal: reveal) {
+                showingRecents = false
+                camera.clearRecents()
+            }
+        }
     }
 
     private var shutterButton: some View {
@@ -457,13 +487,11 @@ struct ContentView: View {
         }
     }
 
-    private func revealLastCapture() {
-        guard let url = camera.lastCaptureURL else { return }
-        if FileManager.default.fileExists(atPath: url.path) {
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-        } else {
-            camera.errorMessage = "The last captured file could not be found. It may have been moved or deleted."
-            camera.lastCaptureURL = nil
+    private func reveal(_ selection: Set<URL>) {
+        showingRecents = false
+        let available = camera.availableCaptures(selection)
+        if !available.isEmpty {
+            NSWorkspace.shared.activateFileViewerSelecting(available)
         }
     }
 
@@ -521,4 +549,61 @@ struct ControlButton: View {
 #Preview {
     ContentView()
         .frame(width: 960, height: 680)
+}
+
+
+private struct RecentCapturesView: View {
+    let files: [URL]
+    let reveal: (Set<URL>) -> Void
+    let clear: () -> Void
+    @State private var selection: Set<URL> = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Recent captures").font(.headline)
+                Spacer()
+                Button("Clear List", action: clear)
+                    .help("Keep every file and clear this list")
+            }
+            Text("Up to 12 photos and videos from this session. Clearing the list keeps your files.")
+                .foregroundStyle(.secondary)
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            List(files, id: \.self, selection: $selection) { url in
+                HStack(spacing: 10) {
+                    Image(systemName: url.pathExtension.lowercased() == "mov" ? "video" : "photo")
+                        .frame(width: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                        Text(url.deletingLastPathComponent().lastPathComponent)
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .help(url.path)
+                .tag(url)
+                .contextMenu {
+                    Button("Show in Finder") { reveal([url]) }
+                    Button("Copy File") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.writeObjects([url as NSURL])
+                    }
+                }
+            }
+            .listStyle(.bordered)
+            .frame(height: min(300, CGFloat(files.count) * 48 + 12))
+            HStack {
+                Button("Select All") { selection = Set(files) }
+                Spacer()
+                Button(selection.isEmpty ? "Show Latest in Finder" : "Show Selected in Finder") {
+                    reveal(selection.isEmpty ? Set(files.prefix(1)) : selection)
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(files.isEmpty)
+            }
+        }
+        .onChange(of: files) { _, current in selection.formIntersection(current) }
+        .padding()
+        .frame(width: 370)
+    }
 }

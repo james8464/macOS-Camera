@@ -1,12 +1,14 @@
 # Camera for macOS
 
-Camera is a SwiftUI app for taking photos and recording video on a Mac. Pick a save folder, line up the shot with the grid and set a timer. You can open the latest capture in Finder from the viewfinder.
+Camera is a small Mac app for taking photos and recording video. Pick a folder before you start, line up the shot using the grid and set a timer if you need a few seconds to get into position.
+
+If you’ve recorded the same thing five times, press **⌘Y** to see your recent takes. Select the ones you want and open them together in Finder.
 
 | Photo controls | Capture settings |
 | --- | --- |
 | ![Photo mode with shutter, timer and camera controls](Images/photo.png) | ![Folder, format, timer and resolution settings](Images/settings.png) |
 
-These are offline renders of the SwiftUI views with a placeholder preview and example folder. No camera footage was captured.
+The screenshots use a placeholder image in place of a live camera feed.
 
 ## Run
 
